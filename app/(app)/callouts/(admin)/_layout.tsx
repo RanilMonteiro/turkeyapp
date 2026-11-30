@@ -1,5 +1,6 @@
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, Plus, Calendar,Users } from 'lucide-react-native';
+import { LayoutDashboard, Plus, Calendar, Users, Timer } from 'lucide-react-native';
+import { useAccess } from '../../../../context/AccessContext';
 import { useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,6 +22,7 @@ export default function AdminCalloutsLayout() {
   // Android 3-button / gesture nav sits on top of the app when edge-to-edge
   // is on, so the tab bar must add the real bottom inset instead of a fixed height.
   const insets = useSafeAreaInsets();
+  const { can } = useAccess();
   const bottomPad = Math.max(insets.bottom, 8);
 
   return (
@@ -79,6 +81,15 @@ export default function AdminCalloutsLayout() {
     tabBarIcon: ({ color, size }) => <Users color={color} size={size} />,
   }}
 />
+ <Tabs.Screen
+        name="overtime"
+        options={{
+          title: 'Overtime',
+          // only for admins switched on for "Callout approval & overtime"
+          href: can('approve_callouts') ? undefined : null,
+          tabBarIcon: ({ color, size }) => <Timer color={color} size={size} />,
+        }}
+      />
  <Tabs.Screen
         name="callout/[id]"
         options={{

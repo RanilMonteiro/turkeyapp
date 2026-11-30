@@ -8,7 +8,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, MapPin, Navigation, Clock, User, Wrench, Edit3, X, Check, ExternalLink } from 'lucide-react-native';
 import { supabase } from '../../../../../lib/supabase';
 import { formatTime } from '../../../../../lib/formatTime';
-import { notify } from '../../../../../lib/notify';
+import { notify, confirm } from '../../../../../lib/notify';
+import { useAccess } from '../../../../../context/AccessContext';
+import { calcHours, crossesMidnight, fmtHours, fmtHM, r2 } from '../../../../../lib/callouts';
 
 const colors = {
   yellow: '#fbbf24',
@@ -46,10 +48,17 @@ type Callout = {
   closed_on_tam: boolean;
   tam_job_number: string | null;
   slip_url: string | null;
+  callout_slip_number: string | null;
+  confirmed_hours: number | null;
+  approved: boolean | null;
+  approved_at: string | null;
+  approved_by: string | null;
 };
 
 export default function CalloutDetail() {
   const { id } = useLocalSearchParams();
+  const { can } = useAccess();
+  const canApprove = can('approve_callouts');
   const router = useRouter();
   const isDark = useColorScheme() === 'dark';
   const [callout, setCallout] = useState<Callout | null>(null);
@@ -67,6 +76,12 @@ export default function CalloutDetail() {
   const [viewImage, setViewImage] = useState<{ url: string; label: string } | null>(null);
 const [editInvoiceNumber, setEditInvoiceNumber] = useState('');
 const [savingInvoice, setSavingInvoice] = useState(false);
+  const [approveModal, setApproveModal] = useState(false);
+  const [apHours, setApHours] = useState('');
+  const [apInvoice, setApInvoice] = useState('');
+  const [apSlip, setApSlip] = useState('');
+  const [approving, setApproving] = useState(false);
+  const [approverName, setApproverName] = useState<string | null>(null);
 
   const theme = {
     background: isDark ? colors.black : '#f8fafc',
@@ -89,8 +104,67 @@ const [savingInvoice, setSavingInvoice] = useState(false);
       .eq('id', id)
       .single();
 
-    if (data) setCallout(data);
+    if (data) {
+      setCallout(data);
+      if (data.approved_by) {
+        const { data: who } = await supabase.from('profiles').select('full_name').eq('id', data.approved_by).maybeSingle();
+        setApproverName(who?.full_name ?? null);
+      } else {
+        setApproverName(null);
+      }
+    }
     setLoading(false);
+  }
+
+  // ── Approval: admin confirms hours, invoice no. and callout slip no. ──
+  function openApproveModal() {
+    if (!callout) return;
+    const calc = calcHours(callout.time_in, callout.time_out);
+    setApHours(String(callout.confirmed_hours ?? calc ?? ''));
+    setApInvoice(callout.invoice_number ?? '');
+    setApSlip(callout.callout_slip_number ?? '');
+    setApproveModal(true);
+  }
+
+  async function handleApprove() {
+    const hrs = parseFloat(apHours.replace(',', '.'));
+    if (!hrs || hrs <= 0 || hrs > 48) { notify('Confirm the hours', 'Enter the confirmed hours, for example 3.5'); return; }
+    if (!apInvoice.trim()) { notify('Invoice number needed', 'Please enter the invoice number.'); return; }
+    if (!apSlip.trim()) { notify('Callout slip number needed', 'Please enter the callout slip number.'); return; }
+
+    setApproving(true);
+    const { data: u } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('callouts')
+      .update({
+        approved: true,
+        approved_at: new Date().toISOString(),
+        approved_by: u.user?.id ?? null,
+        confirmed_hours: r2(hrs),
+        invoice_number: apInvoice.trim(),
+        callout_slip_number: apSlip.trim(),
+      })
+      .eq('id', id)
+      .select('id');
+    setApproving(false);
+
+    if (error) { notify('Could not approve', error.message); return; }
+    if (!data || data.length === 0) {
+      notify('Could not approve', 'Nothing was updated. Your account may not be allowed to approve callouts.');
+      return;
+    }
+    setApproveModal(false);
+    fetchCallout();
+  }
+
+  function reopenApproval() {
+    confirm('Reopen callout', 'Remove the approval? Its hours will stop counting in the overtime report until it is approved again.', async () => {
+      const { error } = await supabase
+        .from('callouts')
+        .update({ approved: false, approved_at: null, approved_by: null })
+        .eq('id', id);
+      if (error) notify('Error', error.message); else fetchCallout();
+    });
   }
 
   function openEditModal() {
@@ -419,6 +493,60 @@ async function deleteCallout() {
           </View>
         )}
 
+        {/* Approval */}
+        {callout.status === 'completed' && (() => {
+          const calc = calcHours(callout.time_in, callout.time_out);
+          const ok = !!callout.approved;
+          return (
+            <View style={[styles.card, { backgroundColor: theme.card, borderColor: ok ? '#10b981' : '#f59e0b', borderWidth: 1.5 }]}>
+              <View style={styles.titleRow}>
+                <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 0 }]}>Approval</Text>
+                <View style={[styles.statusBadge, { backgroundColor: ok ? '#10b98122' : '#f59e0b22' }]}>
+                  <Text style={[styles.statusText, { color: ok ? '#10b981' : '#f59e0b' }]}>{ok ? 'approved' : 'awaiting approval'}</Text>
+                </View>
+              </View>
+
+              <View style={[styles.detailRow, { marginTop: 12 }]}>
+                <Clock color={colors.yellow} size={16} />
+                <Text style={[styles.detailText, { color: theme.subtext }]}>
+                  From time in/out: {calc === null ? 'not captured' : `${fmtHours(calc)} (${fmtHM(calc)})`}
+                  {crossesMidnight(callout.time_in, callout.time_out) ? '  · past midnight' : ''}
+                </Text>
+              </View>
+
+              {ok && (
+                <>
+                  <Text style={{ color: '#10b981', fontSize: 22, fontWeight: '800', marginVertical: 6 }}>
+                    {fmtHours(callout.confirmed_hours)} confirmed
+                  </Text>
+                  <Text style={[styles.detailText, { color: theme.subtext }]}>Invoice no.: {callout.invoice_number ?? '—'}</Text>
+                  <Text style={[styles.detailText, { color: theme.subtext }]}>Callout slip no.: {callout.callout_slip_number ?? '—'}</Text>
+                  <Text style={[styles.detailText, { color: theme.muted, marginTop: 6 }]}>
+                    Approved{approverName ? ` by ${approverName}` : ''}{callout.approved_at ? ` on ${callout.approved_at.slice(0, 10)}` : ''}
+                  </Text>
+                </>
+              )}
+
+              {canApprove ? (
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                  <TouchableOpacity style={[styles.approveBtn, { flex: 1 }]} onPress={openApproveModal} activeOpacity={0.85}>
+                    <Text style={styles.approveBtnText}>{ok ? 'Edit approval' : 'Review & approve'}</Text>
+                  </TouchableOpacity>
+                  {ok && (
+                    <TouchableOpacity style={[styles.reopenBtn, { borderColor: theme.border }]} onPress={reopenApproval} activeOpacity={0.85}>
+                      <Text style={{ color: theme.subtext, fontWeight: '700' }}>Reopen</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ) : !ok ? (
+                <Text style={{ color: theme.muted, fontSize: 12, marginTop: 10 }}>
+                  An admin with the "Callout approval & overtime" switch on needs to approve this.
+                </Text>
+              ) : null}
+            </View>
+          );
+        })()}
+
         {/* Invoice & TAM Info */}
 <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
   <View style={styles.titleRow}>
@@ -555,6 +683,78 @@ async function deleteCallout() {
     </TouchableOpacity>
   </ScrollView>
 </Modal>
+      {/* Approve Modal */}
+      <Modal visible={approveModal} animationType="slide" transparent={false} onRequestClose={() => setApproveModal(false)}>
+        <ScrollView
+          style={[styles.modalContainer, { backgroundColor: theme.background }]}
+          contentContainerStyle={styles.modalContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[styles.modalHeader, { borderBottomColor: theme.border }]}>
+            <TouchableOpacity onPress={() => setApproveModal(false)}>
+              <X color={theme.muted} size={24} />
+            </TouchableOpacity>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Approve Callout</Text>
+            <View style={{ width: 24 }} />
+          </View>
+
+          <View style={[styles.formCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 16 }}>{callout.title}</Text>
+            <Text style={{ color: colors.yellow, fontWeight: '600', marginBottom: 4 }}>{callout.site_name}</Text>
+            <Text style={{ color: theme.subtext, fontSize: 13 }}>
+              {callout.profiles?.full_name ?? 'Unassigned'} · {callout.date} · {formatTime(callout.time_in)} → {formatTime(callout.time_out)}
+            </Text>
+          </View>
+
+          <View style={[styles.formCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: theme.subtext }]}>CONFIRMED HOURS *</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+                value={apHours}
+                onChangeText={setApHours}
+                keyboardType="decimal-pad"
+                placeholder="e.g. 3.5"
+                placeholderTextColor={theme.muted}
+              />
+              <Text style={{ color: theme.muted, fontSize: 12, marginTop: 6 }}>
+                Worked out from time in/out: {fmtHours(calcHours(callout.time_in, callout.time_out))}. Change it only if the slip says otherwise.
+              </Text>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: theme.subtext }]}>INVOICE NUMBER *</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+                value={apInvoice}
+                onChangeText={setApInvoice}
+                placeholder="e.g. INV-2026-0142"
+                placeholderTextColor={theme.muted}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: theme.subtext }]}>CALLOUT SLIP NUMBER *</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+                value={apSlip}
+                onChangeText={setApSlip}
+                placeholder="Number on the callout slip"
+                placeholderTextColor={theme.muted}
+              />
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.saveBtn, approving && { opacity: 0.6 }]}
+            onPress={handleApprove}
+            disabled={approving}
+          >
+            {approving ? <ActivityIndicator color={colors.black} /> : <Text style={styles.saveBtnText}>{callout.approved ? 'Save approval' : 'Approve & save to history'}</Text>}
+          </TouchableOpacity>
+        </ScrollView>
+      </Modal>
+
       {/* Edit Modal */}
       <Modal visible={editModal} animationType="slide" transparent={false} onRequestClose={() => setEditModal(false)}>
         <ScrollView
@@ -657,6 +857,9 @@ async function deleteCallout() {
 
 
 const styles = StyleSheet.create({
+  approveBtn: { backgroundColor: '#10b981', borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
+  approveBtnText: { color: colors.black, fontWeight: '800', fontSize: 15 },
+  reopenBtn: { borderWidth: 1, borderRadius: 12, height: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
   container: { flex: 1 },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header: {

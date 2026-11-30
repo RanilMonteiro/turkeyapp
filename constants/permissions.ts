@@ -31,6 +31,7 @@ export type Role = 'superuser' | 'hr' | 'admin' | 'technician';
 export type PermissionKey =
   | 'view_callouts'
   | 'view_callouts_tech'
+  | 'approve_callouts'
   | 'view_calendar'
   | 'view_operational_calendar'
   | 'can_edit_operational_calendar'
@@ -39,6 +40,7 @@ export type PermissionKey =
   | 'can_approve'
   | 'view_employees'
   | 'manage_training'
+  | 'view_my_training'
   | 'view_sites'
   | 'can_manage_sites';
 
@@ -78,6 +80,14 @@ export const PERMISSIONS: PermissionDef[] = [
     key: 'view_callouts',
     label: 'Callouts (Admin)',
     description: 'Manage and create callouts.',
+    group: 'callouts',
+    grantableTo: ['admin'],
+    alwaysOnFor: [],
+  },
+  {
+    key: 'approve_callouts',
+    label: 'Callout approval & overtime',
+    description: 'Approve completed callouts (confirm hours, invoice no. and callout slip no.) and pull the month-end overtime report per technician.',
     group: 'callouts',
     grantableTo: ['admin'],
     alwaysOnFor: [],
@@ -150,11 +160,21 @@ export const PERMISSIONS: PermissionDef[] = [
   },
   {
     key: 'manage_training',
-    label: 'Training',
-    description: 'Open Training and add / view training documents (medicals, inductions, certificates) for employees.',
+    label: 'Training (view & edit the matrix)',
+    description: 'Open the Training matrix for every site: add, edit and delete training records, manage sites, their trainings and which employees are on each site.',
     group: 'people',
     grantableTo: ['admin'],
     alwaysOnFor: ['hr'],
+  },
+  {
+    // Same switch for admins and technicians: it opens "My Training", their
+    // OWN training records shown as folders (one folder per training site).
+    key: 'view_my_training',
+    label: 'My Training (own records)',
+    description: 'Shows a My Training tab with their own training records and certificates, in folders by site. Only their own, read only.',
+    group: 'people',
+    grantableTo: ['admin', 'technician'],
+    alwaysOnFor: [],
   },
   {
     key: 'can_approve',

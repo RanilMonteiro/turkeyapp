@@ -14,6 +14,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import SignatureModal from '../../../../components/SignatureModal';
 import { uploadSignatureDataUrl } from '../../../../lib/signatureImage';
 import TimePickerField from '../../../../components/TimePickerField';
+import { calcHours, crossesMidnight, fmtHours, fmtHM } from '../../../../lib/callouts';
 import * as ImagePicker from 'expo-image-picker';
 
 const colors = {
@@ -230,6 +231,11 @@ async function uploadSlip(uri: string, calloutId: string, mimeType?: string): Pr
   async function handleComplete() {
   if (!timeIn || !timeOut) {
     showMessage('Missing times', 'Please set both the time in and the time out.');
+    return;
+  }
+  const worked = calcHours(timeIn, timeOut);
+  if (!worked || worked <= 0) {
+    showMessage('Check your times', 'Time out must be different from time in. If the job ran past midnight that is fine, just set the real time out.');
     return;
   }
   if (!machineCount) {
@@ -526,6 +532,29 @@ async function uploadSlip(uri: string, calloutId: string, mimeType?: string): Pr
               isDark={isDark}
               theme={{ ...theme, muted: theme.subtext }}
             />
+
+            {/* Hours worked, worked out from time in -> time out */}
+            {(() => {
+              const hrs = calcHours(timeIn, timeOut);
+              const overnight = crossesMidnight(timeIn, timeOut);
+              const bad = hrs === null || hrs <= 0;
+              return (
+                <View style={{
+                  marginTop: 16, padding: 14, borderRadius: 12, borderWidth: 1,
+                  borderColor: bad ? '#ef4444' : '#10b981',
+                  backgroundColor: bad ? '#ef444415' : '#10b98115',
+                }}>
+                  <Text style={{ color: bad ? '#ef4444' : '#10b981', fontSize: 18, fontWeight: '800' }}>
+                    {bad ? 'Time out must be after time in' : `${fmtHours(hrs)}  (${fmtHM(hrs)})`}
+                  </Text>
+                  {!bad && (
+                    <Text style={{ color: theme.subtext, fontSize: 12, marginTop: 2 }}>
+                      Hours worked{overnight ? ' · job ran past midnight' : ''}. Your admin confirms these when approving.
+                    </Text>
+                  )}
+                </View>
+              );
+            })()}
           </View>
 
           {/* Machines Tested */}

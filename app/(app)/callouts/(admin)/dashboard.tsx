@@ -9,6 +9,7 @@ import { Plus, Clock, CheckCircle, User, MapPin, Calendar } from 'lucide-react-n
 import { supabase } from '../../../../lib/supabase';
 import { formatTime } from '../../../../lib/formatTime';
 import { useFocusEffect } from '@react-navigation/native';
+import { useAccess } from '../../../../context/AccessContext';
 
 const colors = {
   yellow: '#fbbf24',
@@ -34,6 +35,7 @@ type Callout = {
   date: string;
   time: string;
   status: string;
+  approved: boolean | null;
   assigned_to: string | null;
   description: string | null;
   profiles: { full_name: string } | null;
@@ -41,6 +43,7 @@ type Callout = {
 
 export default function AdminCalloutsDashboard() {
   const router = useRouter();
+  const { can } = useAccess();
   const isDark = useColorScheme() === 'dark';
   const [callouts, setCallouts] = useState<Callout[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,12 +77,18 @@ export default function AdminCalloutsDashboard() {
   const pending = callouts.filter(c => c.status === 'pending');
   const accepted = callouts.filter(c => c.status === 'accepted');
   const completed = callouts.filter(c => c.status === 'completed');
+  const toApprove = completed.filter(c => !c.approved);
+  // A completed callout is "awaiting approval" until an admin approves it.
+  const statusKey = (c: Callout) =>
+    c.status === 'completed' ? (c.approved ? 'approved' : 'awaiting') : c.status;
 
   function getStatusColor(status: string) {
     switch (status) {
       case 'pending': return '#f59e0b';
       case 'accepted': return '#3b82f6';
       case 'completed': return '#10b981';
+      case 'approved': return '#10b981';
+      case 'awaiting': return '#f59e0b';
       default: return colors.gray[400];
     }
   }
@@ -90,6 +99,8 @@ export default function AdminCalloutsDashboard() {
         case 'pending': return '#78350f';
         case 'accepted': return '#1e3a5f';
         case 'completed': return '#064e3b';
+        case 'approved': return '#064e3b';
+        case 'awaiting': return '#78350f';
         default: return colors.gray[800];
       }
     } else {
@@ -97,6 +108,8 @@ export default function AdminCalloutsDashboard() {
         case 'pending': return '#fef3c7';
         case 'accepted': return '#dbeafe';
         case 'completed': return '#d1fae5';
+        case 'approved': return '#d1fae5';
+        case 'awaiting': return '#fef3c7';
         default: return colors.gray[100];
       }
     }
@@ -154,6 +167,13 @@ export default function AdminCalloutsDashboard() {
           <Text style={[styles.statValue, { color: theme.text }]}>{completed.length}</Text>
           <Text style={[styles.statLabel, { color: theme.subtext }]}>Completed</Text>
         </View>
+        {can('approve_callouts') && (
+          <View style={[styles.statCard, { backgroundColor: theme.card, borderColor: toApprove.length ? '#f59e0b' : theme.border }]}>
+            <CheckCircle color="#f59e0b" size={20} />
+            <Text style={[styles.statValue, { color: theme.text }]}>{toApprove.length}</Text>
+            <Text style={[styles.statLabel, { color: theme.subtext }]}>To approve</Text>
+          </View>
+        )}
       </View>
 
       {/* Callouts List */}
@@ -174,7 +194,7 @@ export default function AdminCalloutsDashboard() {
               style={[styles.calloutCard, {
                 backgroundColor: theme.card,
                 borderColor: theme.border,
-                borderLeftColor: getStatusColor(callout.status),
+                borderLeftColor: getStatusColor(statusKey(callout)),
               }]}
               onPress={() => router.push(`/(app)/callouts/(admin)/callout/${callout.id}` as any)}
               activeOpacity={0.8}
@@ -183,9 +203,9 @@ export default function AdminCalloutsDashboard() {
                 <Text style={[styles.calloutTitle, { color: theme.text }]} numberOfLines={1}>
                   {callout.title}
                 </Text>
-                <View style={[styles.statusBadge, { backgroundColor: getStatusBg(callout.status) }]}>
-                  <Text style={[styles.statusText, { color: getStatusColor(callout.status) }]}>
-                    {callout.status}
+                <View style={[styles.statusBadge, { backgroundColor: getStatusBg(statusKey(callout)) }]}>
+                  <Text style={[styles.statusText, { color: getStatusColor(statusKey(callout)) }]}>
+                    {statusKey(callout) === 'awaiting' ? 'awaiting approval' : statusKey(callout)}
                   </Text>
                 </View>
               </View>

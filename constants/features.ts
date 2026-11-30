@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import {
   LayoutDashboard, Users, UserCog, FileText, ClipboardList, MapPin,
   CheckCircle, Calendar, CalendarDays, CalendarCheck, Wrench, HardHat,
-  FolderOpen, Eye, ShieldCheck, Building2, CircleUser, GraduationCap,
+  FolderOpen, Eye, ShieldCheck, Building2, CircleUser, GraduationCap, Timer,
 } from 'lucide-react-native';
 import { PermissionKey, Role, hasPermission } from './permissions';
 
@@ -67,6 +67,16 @@ export const FEATURES: Feature[] = [
     roles: ['superuser', 'admin'],
     permission: 'view_callouts',
     alsoMatches: ['/callouts/callout', '/callouts/new-callout'],
+  },
+  {
+    id: 'callout-overtime',
+    title: 'Callout Overtime',
+    description: 'Approve callouts and pull month-end hours',
+    icon: Timer,
+    route: '/(app)/callouts/(admin)/overtime',
+    group: 'operations',
+    roles: ['admin'],
+    permission: 'approve_callouts',
   },
   {
     id: 'callouts-tech',
@@ -280,6 +290,16 @@ export const FEATURES: Feature[] = [
     route: '/(app)/shared/my-documents',
     group: 'me',
     roles: ['admin', 'technician'],
+  },
+  {
+    id: 'my-training',
+    title: 'My Training',
+    description: 'Your training records and certificates, by site',
+    icon: GraduationCap,
+    route: '/(app)/shared/my-training',
+    group: 'me',
+    roles: ['admin', 'technician'],
+    permission: 'view_my_training',
   },
   {
     id: 'see-docs',
