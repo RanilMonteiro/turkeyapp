@@ -52,7 +52,7 @@ export default function SuperuserDashboard() {
               Welcome to
             </Text>
             <Text style={[styles.title, { color: isDarkMode ? colors.yellow : colors.gray[800] }]}>
-              TKI Callouts
+              Turnkey App
             </Text>
           </View>
         </TouchableOpacity>

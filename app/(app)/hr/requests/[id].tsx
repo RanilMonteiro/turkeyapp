@@ -543,7 +543,7 @@ function cancelSubmission() {
           ${approvals.length > 0 ? `<h2>Approval Chain</h2>${approvalBlocks}` : ''}
 
           <div style="margin-top:32px;font-size:11px;color:#94a3b8;">
-            Generated ${formatDateTime(new Date().toISOString())} — TKI Callouts
+            Generated ${formatDateTime(new Date().toISOString())} — Turnkey App
           </div>
         </body>
       </html>`;
