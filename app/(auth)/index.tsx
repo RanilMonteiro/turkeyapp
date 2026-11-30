@@ -36,9 +36,9 @@ export default function WelcomeScreen() {
         <View style={styles.logoContainer}>
           <View style={styles.logoOuter}>
             <Image
-              source={require('../../assets/images/TUENKEYAPPI.jpeg')}
+              source={require('../../assets/images/turnkey-logo.png')}
               style={styles.logoImage}
-              resizeMode="cover"
+              resizeMode="contain"
             />
           </View>
         </View>
@@ -127,20 +127,14 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   logoOuter: {
-    width: 110,
-    height: 110,
-    borderRadius: 32,
-    backgroundColor: colors.gray[900],
+    width: 120,
+    height: 120,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.yellow,
-    overflow: 'hidden',
   },
   logoImage: {
-    width: 110,
-    height: 110,
-    borderRadius: 32,
+    width: 120,
+    height: 120,
   },
   appName: {
     color: colors.yellow,

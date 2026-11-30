@@ -104,9 +104,9 @@ console.log("PROFILE ERROR:", profileError);
       <View style={styles.inner}>
         <View style={styles.brandRow}>
           <Image
-            source={require('../../assets/images/TUENKEYAPPI.jpeg')}
+            source={require('../../assets/images/turnkey-logo.png')}
             style={styles.brandLogo}
-            resizeMode="cover"
+            resizeMode="contain"
           />
           <Text style={[styles.brandName, { color: colors.yellow }]}>TURNKEY</Text>
         </View>
@@ -170,7 +170,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   inner: { flex: 1, justifyContent: 'center', paddingHorizontal: 28 },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 32 },
-  brandLogo: { width: 40, height: 40, borderRadius: 10, marginRight: 12 },
+  brandLogo: { width: 44, height: 44, marginRight: 12 },
   brandName: { fontSize: 22, fontWeight: '800', letterSpacing: 3 },
   heading: { fontSize: 30, fontWeight: '700', marginBottom: 6 },
   subheading: { fontSize: 15, marginBottom: 32 },
