@@ -2,7 +2,7 @@ import { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
   ScrollView, Platform, useWindowDimensions,
-  useColorScheme
+  useColorScheme, Image
 } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
 import { LogOut, Menu, X } from 'lucide-react-native';
@@ -131,9 +131,11 @@ export default function WebLayout({ children }: Props) {
 
           {/* Logo */}
           <View style={[styles.logoRow, { borderBottomColor: theme.border }]}>
-            <View style={styles.logoBox}>
-              <Text style={styles.logoLetter}>T</Text>
-            </View>
+            <Image
+              source={require('../assets/images/turnkey-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
             <Text style={[styles.logoName, { color: isDark ? colors.yellow : '#1e293b' }]}>
               TURNKEY
             </Text>
@@ -232,15 +234,7 @@ const styles = StyleSheet.create({
     gap: 10,
     borderBottomWidth: 1,
   },
-  logoBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: colors.yellow,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoLetter: { color: colors.black, fontWeight: '800', fontSize: 18 },
+  logoImage: { width: 34, height: 34 },
   logoName: { fontSize: 16, fontWeight: '800', letterSpacing: 2 },
   userRow: {
     flexDirection: 'row',
