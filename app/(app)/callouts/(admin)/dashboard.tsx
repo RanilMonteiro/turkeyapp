@@ -10,6 +10,8 @@ import { supabase } from '../../../../lib/supabase';
 import { formatTime } from '../../../../lib/formatTime';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAccess } from '../../../../context/AccessContext';
+import ResendCalloutModal from '../../../../components/ResendCalloutModal';
+import { sentSummary } from '../../../../lib/resendCallout';
 
 const colors = {
   yellow: '#fbbf24',
@@ -36,6 +38,9 @@ type Callout = {
   time: string;
   status: string;
   approved: boolean | null;
+  branch_ids: string[] | null;
+  resend_count: number | null;
+  last_sent_at: string | null;
   assigned_to: string | null;
   description: string | null;
   profiles: { full_name: string } | null;
@@ -44,6 +49,7 @@ type Callout = {
 export default function AdminCalloutsDashboard() {
   const router = useRouter();
   const { can } = useAccess();
+  const [resendTarget, setResendTarget] = useState<Callout | null>(null);
   const isDark = useColorScheme() === 'dark';
   const [callouts, setCallouts] = useState<Callout[]>([]);
   const [loading, setLoading] = useState(true);
@@ -236,10 +242,32 @@ export default function AdminCalloutsDashboard() {
                   </Text>
                 </View>
               )}
+
+              {callout.status === 'pending' && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, gap: 10 }}>
+                  <Text style={{ color: theme.subtext, fontSize: 12, flexShrink: 1 }}>
+                    {sentSummary(callout.resend_count, callout.last_sent_at)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setResendTarget(callout)}
+                    style={{ backgroundColor: colors.yellow, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 7 }}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={{ color: colors.black, fontWeight: '800', fontSize: 12 }}>Resend</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </TouchableOpacity>
           ))
         )}
       </View>
+      <ResendCalloutModal
+        visible={!!resendTarget}
+        callout={resendTarget}
+        isDark={isDark}
+        onClose={() => setResendTarget(null)}
+        onSent={fetchCallouts}
+      />
     </ScrollView>
   );
 }

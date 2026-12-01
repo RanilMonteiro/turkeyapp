@@ -10,6 +10,8 @@ import { supabase } from '../../../../../lib/supabase';
 import { formatTime } from '../../../../../lib/formatTime';
 import { notify, confirm } from '../../../../../lib/notify';
 import { useAccess } from '../../../../../context/AccessContext';
+import ResendCalloutModal from '../../../../../components/ResendCalloutModal';
+import { sentSummary } from '../../../../../lib/resendCallout';
 import { calcHours, crossesMidnight, fmtHours, fmtHM, r2 } from '../../../../../lib/callouts';
 
 const colors = {
@@ -53,6 +55,9 @@ type Callout = {
   approved: boolean | null;
   approved_at: string | null;
   approved_by: string | null;
+  branch_ids: string[] | null;
+  resend_count: number | null;
+  last_sent_at: string | null;
 };
 
 export default function CalloutDetail() {
@@ -81,6 +86,7 @@ const [savingInvoice, setSavingInvoice] = useState(false);
   const [apInvoice, setApInvoice] = useState('');
   const [apSlip, setApSlip] = useState('');
   const [approving, setApproving] = useState(false);
+  const [resendOpen, setResendOpen] = useState(false);
   const [approverName, setApproverName] = useState<string | null>(null);
 
   const theme = {
@@ -595,6 +601,19 @@ async function deleteCallout() {
   )}
 </View>
 
+        {/* Resend — still waiting for a technician */}
+        {callout.status === 'pending' && (
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 4 }]}>Nobody taken it?</Text>
+            <Text style={{ color: theme.subtext, fontSize: 13, marginBottom: 12 }}>
+              Send the notification again so technicians who missed it can pick it up. {sentSummary(callout.resend_count, callout.last_sent_at)}.
+            </Text>
+            <TouchableOpacity style={styles.resendBtn} onPress={() => setResendOpen(true)} activeOpacity={0.85}>
+              <Text style={styles.resendBtnText}>Resend callout</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Cancel — pending or accepted only */}
         {canEditOrCancel && (
           <TouchableOpacity
@@ -683,6 +702,14 @@ async function deleteCallout() {
     </TouchableOpacity>
   </ScrollView>
 </Modal>
+      <ResendCalloutModal
+        visible={resendOpen}
+        callout={callout}
+        isDark={isDark}
+        onClose={() => setResendOpen(false)}
+        onSent={fetchCallout}
+      />
+
       {/* Approve Modal */}
       <Modal visible={approveModal} animationType="slide" transparent={false} onRequestClose={() => setApproveModal(false)}>
         <ScrollView
@@ -857,6 +884,8 @@ async function deleteCallout() {
 
 
 const styles = StyleSheet.create({
+  resendBtn: { backgroundColor: colors.yellow, borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
+  resendBtnText: { color: colors.black, fontWeight: '800', fontSize: 15 },
   approveBtn: { backgroundColor: '#10b981', borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
   approveBtnText: { color: colors.black, fontWeight: '800', fontSize: 15 },
   reopenBtn: { borderWidth: 1, borderRadius: 12, height: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
