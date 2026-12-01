@@ -9,6 +9,7 @@ import { LogOut, Menu, X } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
 import { useAccess } from '../context/AccessContext';
 import Avatar from './Avatar';
+import ApprovalCountBadge, { ALERT_RED } from './ApprovalBadge';
 import {
   FEATURE_GROUP_LABELS, FEATURE_GROUP_ORDER, HOME_ICON, findActiveId,
 } from '../constants/features';
@@ -44,7 +45,7 @@ export default function WebLayout({ children }: Props) {
   const { width } = useWindowDimensions();
   const isDark = useColorScheme() === 'dark';
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const { role, fullName, avatarUrl, sidebarFeatures, homeRoute } = useAccess();
+  const { role, fullName, avatarUrl, sidebarFeatures, homeRoute, pendingApprovals } = useAccess();
   const isWeb = Platform.OS === 'web';
   const isDesktop = width >= 768;
 
@@ -94,30 +95,34 @@ export default function WebLayout({ children }: Props) {
 
   function renderItem(item: { id: string; title: string; icon: any; route: string }) {
     const isActive = item.id === activeId;
+    const alert = item.id === 'my-approvals' && pendingApprovals > 0;
     return (
       <TouchableOpacity
         key={item.id}
         style={[
           styles.navItem,
-          isActive && { backgroundColor: `${colors.yellow}15` }
+          isActive && { backgroundColor: `${colors.yellow}15` },
+          alert && { backgroundColor: `${ALERT_RED}18` }
         ]}
         onPress={() => router.push(item.route as any)}
         activeOpacity={0.7}
       >
         <item.icon
-          color={isActive ? colors.yellow : theme.muted}
+          color={alert ? ALERT_RED : isActive ? colors.yellow : theme.muted}
           size={17}
         />
         <Text style={[
           styles.navLabel,
           {
-            color: isActive ? colors.yellow : theme.subtext,
-            fontWeight: isActive ? '700' : '400',
+            color: alert ? ALERT_RED : isActive ? colors.yellow : theme.subtext,
+            fontWeight: isActive || alert ? '700' : '400',
           }
         ]}>
           {item.title}
         </Text>
-        {isActive && <View style={styles.activeDot} />}
+        {alert
+          ? <ApprovalCountBadge count={pendingApprovals} />
+          : isActive && <View style={styles.activeDot} />}
       </TouchableOpacity>
     );
   }

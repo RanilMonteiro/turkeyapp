@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 import { ArrowLeft, Clock } from 'lucide-react-native';
 import { supabase } from '../../../lib/supabase';
 import { useFocusEffect } from '@react-navigation/native';
+import { useAccess } from '../../../context/AccessContext';
 
 const colors = {
   yellow: '#fbbf24',
@@ -40,6 +41,7 @@ type Approval = {
 
 export default function MyApprovals() {
   const router = useRouter();
+  const { refreshApprovals } = useAccess();
   const isDark = useColorScheme() === 'dark';
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,6 +106,7 @@ export default function MyApprovals() {
     }
     setLoading(false);
     setRefreshing(false);
+    refreshApprovals();
   }
 
   if (loading) {

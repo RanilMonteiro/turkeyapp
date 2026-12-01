@@ -9,6 +9,7 @@ import { ArrowLeft, CheckCircle, XCircle, Clock, User, Paperclip, ShieldAlert, D
 import { supabase } from '../../../../lib/supabase';
 import { formatRand } from '../../../../lib/money';
 import { notify, confirm } from '../../../../lib/notify';
+import { useAccess } from '../../../../context/AccessContext';
 import SignatureModal from '../../../../components/SignatureModal';
 import { uploadSignatureDataUrl } from '../../../../lib/signatureImage';
 import * as Print from 'expo-print';
@@ -65,6 +66,7 @@ type Submission = {
 export default function SubmissionDetail() {
   const { id } = useLocalSearchParams();
   const router = useRouter();
+  const { refreshApprovals } = useAccess();
   const isDark = useColorScheme() === 'dark';
 
   const [submission, setSubmission] = useState<Submission | null>(null);
@@ -145,6 +147,7 @@ export default function SubmissionDetail() {
     else setCurrentStep(stepData && stepData.length > 0 ? stepData[0] : null);
 
     setLoading(false);
+    refreshApprovals();
   }
 
   const isSuperuser = currentUserRole === 'superuser';

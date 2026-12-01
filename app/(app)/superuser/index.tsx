@@ -4,6 +4,7 @@ import { LogOut } from 'lucide-react-native';
 import { supabase } from '../../../lib/supabase';
 import { useAccess } from '../../../context/AccessContext';
 import Avatar from '../../../components/Avatar';
+import ApprovalCountBadge, { ALERT_RED, alertCardStyle } from '../../../components/ApprovalBadge';
 
 const colors = {
   yellow: '#fbbf24',
@@ -27,7 +28,7 @@ export default function SuperuserDashboard() {
   const router = useRouter();
   const isDarkMode = useColorScheme() === 'dark';
 
-  const { fullName, avatarUrl, dashboardFeatures: features } = useAccess();
+  const { fullName, avatarUrl, dashboardFeatures: features, pendingApprovals } = useAccess();
 
   async function handleLogout() {
     await supabase.auth.signOut();
@@ -68,27 +69,31 @@ export default function SuperuserDashboard() {
 
       {/* Features Grid */}
       <View style={styles.grid}>
-        {features.map((feature) => (
+        {features.map((feature) => {
+          const alert = feature.id === 'my-approvals' && pendingApprovals > 0;
+          return (
           <TouchableOpacity
             key={feature.id}
             style={[styles.card, {
               backgroundColor: isDarkMode ? colors.gray[900] : colors.white,
-              borderTopColor: colors.yellow,
-            }]}
+              borderTopColor: alert ? ALERT_RED : colors.yellow,
+            }, alert && alertCardStyle]}
             onPress={() => router.push(feature.route as any)}
             activeOpacity={0.8}
           >
-            <View style={[styles.iconContainer, { backgroundColor: `${colors.yellow}20` }]}>
-              <feature.icon color={colors.yellow} size={32} />
+            {alert && <ApprovalCountBadge count={pendingApprovals} floating />}
+            <View style={[styles.iconContainer, { backgroundColor: `${alert ? ALERT_RED : colors.yellow}20` }]}>
+              <feature.icon color={alert ? ALERT_RED : colors.yellow} size={32} />
             </View>
-            <Text style={[styles.featureTitle, { color: isDarkMode ? colors.gray[200] : colors.gray[800] }]}>
+            <Text style={[styles.featureTitle, { color: isDarkMode ? colors.gray[200] : colors.gray[800] }, alert && { color: ALERT_RED }]}>
               {feature.title}
             </Text>
             <Text style={[styles.featureDescription, { color: isDarkMode ? colors.gray[400] : colors.gray[500] }]}>
               {feature.description}
             </Text>
           </TouchableOpacity>
-        ))}
+          );
+        })}
       </View>
     </ScrollView>
   );

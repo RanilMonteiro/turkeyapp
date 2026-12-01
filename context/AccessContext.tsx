@@ -1,6 +1,7 @@
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from 'react';
+import { AppState } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { PermissionKey, Role, hasPermission } from '../constants/permissions';
 import { HOME_ROUTE, ResolvedFeature, resolveFeatures } from '../constants/features';
@@ -55,6 +56,10 @@ type AccessValue = {
   dashboardFeatures: ResolvedFeature[];
   sidebarFeatures: ResolvedFeature[];
   homeRoute: string | null;
+  /** Approvals waiting on YOU right now (0 if you aren't an approver). */
+  pendingApprovals: number;
+  /** Re-count pending approvals (called after approving/declining). */
+  refreshApprovals: () => Promise<void>;
   /** Re-read from the database (e.g. right after editing your own access). */
   refresh: () => Promise<void>;
 };
@@ -67,6 +72,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
   // Guards against an older, slower load overwriting a newer one.
   const loadSeq = useRef(0);
   const currentUserId = useRef<string | null>(null);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
 
   const load = useCallback(async (userId: string) => {
     const seq = ++loadSeq.current;
@@ -119,6 +125,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     loadSeq.current++; // cancel anything in flight
     currentUserId.current = null;
     setSnap(EMPTY);
+    setPendingApprovals(0);
     setLoading(false);
   }, []);
 
@@ -151,6 +158,61 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     if (currentUserId.current) await load(currentUserId.current);
   }, [load]);
 
+  // ── Pending approvals badge ─────────────────────────────────────────
+  // Counts requests that are waiting on THIS person right now (their step
+  // is the current one). Same rule My Approvals uses to mark a request as
+  // "waiting on someone else" — those are not counted.
+  const canApprove = hasPermission(snap.role, snap.granted, 'can_approve');
+  const approverId = snap.userId;
+
+  const refreshApprovals = useCallback(async () => {
+    if (!approverId || !canApprove) { setPendingApprovals(0); return; }
+    try {
+      const { data } = await supabase
+        .from('form_approvals')
+        .select('id, approval_order, submission:submission_id(id, status)')
+        .eq('approver_id', approverId)
+        .eq('status', 'pending');
+      const open = (data ?? []).filter((a: any) =>
+        a.submission && !['approved', 'declined', 'cancelled'].includes(a.submission.status)
+      );
+      if (open.length === 0) { setPendingApprovals(0); return; }
+      const ids = open.map((a: any) => a.submission.id);
+      const { data: steps } = await supabase.rpc('get_current_approval_step', { p_submission_ids: ids });
+      const firstOrder: Record<string, number> = {};
+      (steps ?? []).forEach((r: any) => { firstOrder[r.submission_id] = r.approval_order; });
+      const actionable = open.filter((a: any) => {
+        const first = firstOrder[a.submission.id];
+        return !(first !== undefined && first < a.approval_order);
+      });
+      setPendingApprovals(actionable.length);
+    } catch {
+      // keep the last known count if the network hiccups
+    }
+  }, [approverId, canApprove]);
+
+  useEffect(() => {
+    if (!approverId || !canApprove) { setPendingApprovals(0); return; }
+    refreshApprovals();
+    // Keep it fresh: poll, re-check when the app comes back to the
+    // foreground, and (if realtime is on for the table) update instantly.
+    const timer = setInterval(refreshApprovals, 30000);
+    const appState = AppState.addEventListener('change', st => {
+      if (st === 'active') refreshApprovals();
+    });
+    const channel = supabase
+      .channel(`approvals-badge-${approverId}`)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'form_approvals', filter: `approver_id=eq.${approverId}` },
+        () => { refreshApprovals(); })
+      .subscribe();
+    return () => {
+      clearInterval(timer);
+      appState.remove();
+      supabase.removeChannel(channel);
+    };
+  }, [approverId, canApprove, refreshApprovals]);
+
   const value = useMemo<AccessValue>(() => {
     const { role, granted, hasDocGrants } = snap;
     const features = role ? resolveFeatures({ role, granted, hasDocGrants }) : [];
@@ -166,9 +228,11 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       dashboardFeatures: features.filter(f => f.dashboard),
       sidebarFeatures: features.filter(f => f.sidebar),
       homeRoute: role ? HOME_ROUTE[role] : null,
+      pendingApprovals,
+      refreshApprovals,
       refresh,
     };
-  }, [snap, loading, refresh]);
+  }, [snap, loading, refresh, pendingApprovals, refreshApprovals]);
 
   return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }
