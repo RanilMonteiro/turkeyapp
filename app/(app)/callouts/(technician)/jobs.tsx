@@ -193,13 +193,26 @@ async function fileToUint8Array(uri: string): Promise<Uint8Array> {
     return uploadSignatureDataUrl(dataUrl, `signature_${calloutId}_${Date.now()}`);
   }
   async function pickSlipImage() {
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted) {
-    showMessage('Permission needed', 'Please allow photo access to attach a slip.');
+  // Camera only - technicians must take the photo live, not pick from the gallery.
+  // (Web has no camera picker, so it falls back to a file chooser there.)
+  if (Platform.OS === 'web') {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 0.7,
+    });
+    if (!result.canceled && result.assets[0]) {
+      setSlipImage({ uri: result.assets[0].uri, mimeType: result.assets[0].mimeType });
+    }
     return;
   }
 
-  const result = await ImagePicker.launchImageLibraryAsync({
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) {
+    showMessage('Permission needed', 'Please allow camera access to take a photo of the slip.');
+    return;
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
     mediaTypes: ImagePicker.MediaTypeOptions.Images,
     quality: 0.7,
   });
@@ -649,7 +662,7 @@ async function uploadSlip(uri: string, calloutId: string, mimeType?: string): Pr
       onPress={pickSlipImage}
     >
       <Text style={[styles.signaturePrompt, { color: colors.yellow }]}>
-        Tap to attach a photo of the slip
+        Tap to take a photo of the slip
       </Text>
     </TouchableOpacity>
   )}

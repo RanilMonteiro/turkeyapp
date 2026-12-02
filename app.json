@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Turnkey App",
+    "name": "TKI-Callouts",
     "slug": "tki-callouts",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -20,8 +20,9 @@
     },
     "android": {
       "package": "com.turnkey.turnkeyapp",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -40,7 +41,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/images/notification-icon.png",
+          "icon": "./assets/images/TUENKEYAPPI.jpeg",
           "color": "#fbbf24"
         }
       ],
