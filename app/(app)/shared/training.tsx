@@ -1,14 +1,14 @@
 import { useState, useCallback, useMemo } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet, TextInput,
-  useColorScheme, ActivityIndicator, Modal, Platform, Linking,
+  useColorScheme, ActivityIndicator, Modal, Platform, Linking, RefreshControl,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ArrowLeft, Plus, X, Search, ChevronDown, Upload, Trash2, GraduationCap,
-  MapPin, Pencil, Check, ListChecks, Users,
+  ArrowLeft, Plus, X, Search, ChevronDown, ChevronUp, Upload, Trash2, GraduationCap,
+  Pencil, Check, ListChecks, Users, Settings, MapPin, AlertTriangle, Clock, CheckCircle,
 } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -22,31 +22,10 @@ const colors = {
   gray: { 50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 400: '#94a3b8', 500: '#64748b', 700: '#334155', 800: '#1e293b', 900: '#0f172a' },
 };
 
-// ── Spreadsheet look (sampled from the reference screenshot) ──────────
-const XL = {
-  headerGrey: '#a2aaad',
-  cellGrey: '#d8d8d8',
-  emptyGrey: '#666666',
-  nameGreen: '#00ff00',
-  brown: '#993300',
-  valid: '#38761d',
-  soon: '#be531c',
-  expired: '#971b2f',
-  legendValid: '#4a773c',
-  legendSoon: '#be531c',
-  legendExpired: '#971b2f',
-  legendRed: '#ff0000',
-};
-
-const NO_W = 46;
-const NAME_W = 280;
-const UNIT_W = 170;
-const GUT_W = 14;
-const DATE_W = 112;
-const STAT_W = 104;
-const ROW_H = 34;
-const HEAD_TOP_H = 100;
-const HEAD_SUB_H = 150;
+// Status colours
+const OK = '#10b981';
+const SOON = '#f59e0b';
+const BAD = '#ef4444';
 
 type Site = { id: string; name: string };
 type Emp = { id: string; full_name: string | null };
@@ -58,6 +37,7 @@ type TDoc = {
   employee_id: string | null; training_type_id: string | null;
 };
 type Rec = { mode: 'add' | 'edit'; doc?: TDoc; employeeId: string; colId: string; locked: boolean };
+type Kind = 'valid' | 'soon' | 'expired' | 'none';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const toStr = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -79,12 +59,6 @@ function daysLeft(expiry: string | null): number | null {
   return -daysBetween(expiry, new Date());
 }
 
-function expiryLabel(days: number | null) {
-  if (!days) return '';
-  if (days % 365 === 0) { const y = days / 365; return `(Expiry Date ${y} year${y === 1 ? '' : 's'}) ${days} Days`; }
-  return `(Expiry ${Math.round(days / 30.4167)} Months) ${days} Days`;
-}
-
 async function fileToUint8Array(uri: string): Promise<Uint8Array> {
   if (Platform.OS === 'web') {
     const blob = await (await fetch(uri)).blob();
@@ -94,9 +68,19 @@ async function fileToUint8Array(uri: string): Promise<Uint8Array> {
   return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 }
 
-const isWeb = Platform.OS === 'web';
-const sticky = (left: number | null, top: number | null, z: number): any =>
-  isWeb ? { position: 'sticky', ...(left !== null ? { left } : {}), ...(top !== null ? { top } : {}), zIndex: z } : {};
+
+// Plain-English status for one training (valid / expiring in 30 days / expired / not done)
+function statusOf(d: TDoc | undefined, col: Col): { kind: Kind; text: string } {
+  if (!d || !d.document_date) return { kind: 'none', text: 'Not done yet' };
+  const expiry = d.expiry_date ?? (col.expiry_days ? addDays(d.document_date, col.expiry_days) : null);
+  const left = daysLeft(expiry);
+  if (left === null) return { kind: 'valid', text: 'Valid · no expiry' };
+  if (left < 0) { const n = -left; return { kind: 'expired', text: `Expired ${n} day${n === 1 ? '' : 's'} ago` }; }
+  if (left === 0) return { kind: 'soon', text: 'Expires today' };
+  if (left <= 30) return { kind: 'soon', text: `Expires in ${left} day${left === 1 ? '' : 's'}` };
+  return { kind: 'valid', text: `Valid · ${left} days left` };
+}
+
 
 // ── Small shared UI bits ──────────────────────────────────────────────
 function Dd({ label, value, placeholder, disabled, open, onToggle, theme, children }: any) {
@@ -147,21 +131,68 @@ function ModalShell({ title, onClose, theme, insetsTop, children }: any) {
   );
 }
 
-// Rotated text box (real size w × h)
-function Rot({ w, h, children }: { w: number; h: number; children: React.ReactNode }) {
+function Pill({ color, text }: { color: string; text: string }) {
   return (
-    <View style={{ width: w, height: h, overflow: 'hidden' }}>
-      <View style={{
-        position: 'absolute', width: h, height: w, left: (w - h) / 2, top: (h - w) / 2,
-        transform: [{ rotate: '-90deg' }], justifyContent: 'center',
-      }}>
-        {children}
-      </View>
+    <View style={{ backgroundColor: `${color}22`, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 3 }}>
+      <Text style={{ color, fontSize: 12, fontWeight: '700' }}>{text}</Text>
     </View>
   );
 }
 
-// ── Manage training sites (add / edit / delete) ───────────────────────
+function ActionBtn({ icon: Icon, label, onPress, color, theme }: any) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={[styles.actBtn, { borderColor: color ?? theme.border, backgroundColor: theme.input }]}
+    >
+      <Icon color={color ?? theme.text} size={15} />
+      <Text style={{ color: color ?? theme.text, fontSize: 13, fontWeight: '700' }}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+// ── Manage menu: says in words what each option does ──────────────────
+function ManageSheet({ siteName, theme, onClose, onTrainings, onSites }: any) {
+  const Item = ({ icon: Icon, title, desc, onPress, disabled }: any) => (
+    <TouchableOpacity
+      disabled={disabled} onPress={onPress} activeOpacity={0.7}
+      style={[styles.manageItem, { borderColor: theme.border, backgroundColor: theme.input, opacity: disabled ? 0.45 : 1 }]}
+    >
+      <View style={styles.manageIcon}><Icon color={colors.black} size={20} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800' }}>{title}</Text>
+        <Text style={{ color: theme.subtext, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{desc}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity activeOpacity={1} onPress={onClose} style={styles.backdrop}>
+        <View style={[styles.sheet, { backgroundColor: theme.card, borderColor: theme.border, padding: 16, gap: 10 }]} onStartShouldSetResponder={() => true}>
+          <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800', marginBottom: 2 }}>Manage Training</Text>
+          <Item
+            icon={ListChecks}
+            title={siteName ? `Trainings for ${siteName}` : 'Trainings'}
+            desc="Choose which trainings are tracked for this site and how long each one is valid."
+            disabled={!siteName}
+            onPress={onTrainings}
+          />
+          <Item
+            icon={MapPin}
+            title="Sites and people"
+            desc="Add, rename or delete sites, and choose who works on each one."
+            onPress={onSites}
+          />
+          <TouchableOpacity onPress={onClose} style={{ alignItems: 'center', paddingVertical: 10 }}>
+            <Text style={{ color: theme.subtext, fontWeight: '700' }}>Close</Text>
+          </TouchableOpacity>
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+// ── Manage training sites (add / rename / delete / choose people) ─────
 function SitesModal({ sites, counts, theme, insetsTop, onClose, onChanged, onAssign }: any) {
   const [newName, setNewName] = useState('');
   const [editId, setEditId] = useState<string | null>(null);
@@ -188,15 +219,19 @@ function SitesModal({ sites, counts, theme, insetsTop, onClose, onChanged, onAss
   }
   function remove(s: Site) {
     const n = counts[s.id] ?? 0;
-    confirm('Delete site', `Delete "${s.name}" and its trainings?${n ? ` ${n} employee${n === 1 ? ' is' : 's are'} assigned to it.` : ''} Saved training records for it may block this.`, async () => {
+    confirm('Delete site', `Delete "${s.name}" and its trainings?${n ? ` ${n} employee${n === 1 ? ' is' : 's are'} on it.` : ''} Saved training records for it may block this.`, async () => {
       const { error } = await supabase.from('training_sites').delete().eq('id', s.id);
       if (error) notify('Error', error.message); else onChanged();
     });
   }
 
   return (
-    <ModalShell title="Training Sites" onClose={onClose} theme={theme} insetsTop={insetsTop}>
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
+    <ModalShell title="Sites and people" onClose={onClose} theme={theme} insetsTop={insetsTop}>
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+        <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 19 }}>
+          A site groups employees together and has its own list of trainings. These are separate from the sites on your Sites screen.
+        </Text>
+
         <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
           <Text style={[styles.label, { color: theme.subtext }]}>ADD A SITE</Text>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -205,41 +240,46 @@ function SitesModal({ sites, counts, theme, insetsTop, onClose, onChanged, onAss
               placeholder="Site name" placeholderTextColor={theme.subtext}
               value={newName} onChangeText={setNewName} onSubmitEditing={add}
             />
-            <TouchableOpacity style={[styles.smallBtn, busy && { opacity: 0.6 }]} onPress={add} disabled={busy}>
-              <Plus color={colors.black} size={20} />
+            <TouchableOpacity style={[styles.addSiteBtn, busy && { opacity: 0.6 }]} onPress={add} disabled={busy}>
+              <Plus color={colors.black} size={18} />
+              <Text style={{ color: colors.black, fontWeight: '800' }}>Add</Text>
             </TouchableOpacity>
           </View>
-          <Text style={{ color: theme.muted, fontSize: 12, marginTop: 8 }}>
-            These sites are only used by the Training matrix. They are not linked to your real sites.
-          </Text>
         </View>
 
-        {sites.length === 0 && <Text style={{ color: theme.muted, textAlign: 'center', marginTop: 20 }}>No sites yet.</Text>}
-        {sites.map((s: Site) => (
-          <View key={s.id} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
-            {editId === s.id ? (
-              <>
-                <TextInput
-                  autoFocus
-                  style={[styles.textInput, { flex: 1, backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
-                  value={editName} onChangeText={setEditName} onSubmitEditing={saveEdit}
-                />
-                <TouchableOpacity onPress={saveEdit} hitSlop={8}><Check color="#10b981" size={22} /></TouchableOpacity>
-                <TouchableOpacity onPress={() => setEditId(null)} hitSlop={8}><X color={theme.muted} size={22} /></TouchableOpacity>
-              </>
-            ) : (
-              <>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>{s.name}</Text>
-                  <Text style={{ color: theme.muted, fontSize: 12 }}>{counts[s.id] ?? 0} employee{(counts[s.id] ?? 0) === 1 ? '' : 's'}</Text>
-                </View>
-                <TouchableOpacity onPress={() => onAssign(s)} hitSlop={8}><Users color="#3b82f6" size={18} /></TouchableOpacity>
-                <TouchableOpacity onPress={() => { setEditId(s.id); setEditName(s.name); }} hitSlop={8}><Pencil color={colors.yellow} size={18} /></TouchableOpacity>
-                <TouchableOpacity onPress={() => remove(s)} hitSlop={8}><Trash2 color="#ef4444" size={18} /></TouchableOpacity>
-              </>
-            )}
-          </View>
-        ))}
+        {sites.length === 0 && <Text style={{ color: theme.muted, textAlign: 'center', marginTop: 12 }}>No sites yet.</Text>}
+        {sites.map((s: Site) => {
+          const n = counts[s.id] ?? 0;
+          return (
+            <View key={s.id} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 12 }]}>
+              {editId === s.id ? (
+                <>
+                  <TextInput
+                    autoFocus
+                    style={[styles.textInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+                    value={editName} onChangeText={setEditName} onSubmitEditing={saveEdit}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <ActionBtn icon={Check} label="Save" color={OK} theme={theme} onPress={saveEdit} />
+                    <ActionBtn icon={X} label="Cancel" theme={theme} onPress={() => setEditId(null)} />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View>
+                    <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>{s.name}</Text>
+                    <Text style={{ color: theme.muted, fontSize: 13, marginTop: 2 }}>{n} employee{n === 1 ? '' : 's'}</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    <ActionBtn icon={Users} label="Choose people" color="#3b82f6" theme={theme} onPress={() => onAssign(s)} />
+                    <ActionBtn icon={Pencil} label="Rename" theme={theme} onPress={() => { setEditId(s.id); setEditName(s.name); }} />
+                    <ActionBtn icon={Trash2} label="Delete" color={BAD} theme={theme} onPress={() => remove(s)} />
+                  </View>
+                </>
+              )}
+            </View>
+          );
+        })}
       </ScrollView>
     </ModalShell>
   );
@@ -341,7 +381,11 @@ function EmployeeSitesModal({ emp, sites, selected, theme, onClose, onSave }: an
   );
 }
 
-// ── Manage trainings (the matrix columns) ─────────────────────────────
+// ── Manage the trainings tracked for one site ─────────────────────────
+const VALID_PRESETS: [string, string][] = [
+  ['No expiry', ''], ['6 months', '182'], ['1 year', '365'], ['2 years', '730'], ['3 years', '1095'], ['5 years', '1825'],
+];
+
 function TrainingsModal({ cols, siteId, siteName, theme, insetsTop, onClose, onChanged }: any) {
   const [name, setName] = useState('');
   const [days, setDays] = useState('');
@@ -354,7 +398,7 @@ function TrainingsModal({ cols, siteId, siteName, theme, insetsTop, onClose, onC
     const n = name.trim();
     if (!n) return notify('Name needed', 'Please enter the training name.');
     const d = days.trim() ? parseInt(days, 10) : null;
-    if (days.trim() && (!d || d <= 0)) return notify('Days', 'Validity must be a number of days, or empty for no expiry.');
+    if (days.trim() && (!d || d <= 0)) return notify('Days', 'Validity must be a number of days, or choose "No expiry".');
     setBusy(true);
     let error;
     if (editId) {
@@ -368,7 +412,7 @@ function TrainingsModal({ cols, siteId, siteName, theme, insetsTop, onClose, onC
     reset(); onChanged();
   }
   function remove(c: Col) {
-    confirm('Delete training', `Delete the "${c.name}" column? Records already saved for it may block this.`, async () => {
+    confirm('Delete training', `Delete "${c.name}" from this site? Records already saved for it may block this.`, async () => {
       const { error } = await supabase.from('training_types').delete().in('id', c.ids);
       if (error) notify('Error', error.message); else onChanged();
     });
@@ -376,16 +420,32 @@ function TrainingsModal({ cols, siteId, siteName, theme, insetsTop, onClose, onC
 
   return (
     <ModalShell title={`${siteName} · Trainings`} onClose={onClose} theme={theme} insetsTop={insetsTop}>
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+        <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 19 }}>
+          These are the trainings everyone on {siteName} needs, for example Medical or Induction. Say how long each one stays valid and the expiry date is worked out for you.
+        </Text>
+
         <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
           <Text style={[styles.label, { color: theme.subtext }]}>{editId ? 'EDIT TRAINING' : 'ADD A TRAINING'}</Text>
           <TextInput
-            style={[styles.textInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text, marginBottom: 10 }]}
-            placeholder="e.g. Medical" placeholderTextColor={theme.subtext} value={name} onChangeText={setName}
+            style={[styles.textInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text, marginBottom: 14 }]}
+            placeholder="Training name, e.g. Medical" placeholderTextColor={theme.subtext} value={name} onChangeText={setName}
           />
+          <Text style={[styles.label, { color: theme.subtext }]}>VALID FOR</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            {VALID_PRESETS.map(([l, v]) => {
+              const on = days === v;
+              return (
+                <TouchableOpacity key={l} onPress={() => setDays(v)}
+                  style={[styles.chip, { borderColor: on ? colors.yellow : theme.border, backgroundColor: on ? `${colors.yellow}20` : theme.input }]}>
+                  <Text style={{ color: on ? colors.yellow : theme.text, fontSize: 13, fontWeight: '600' }}>{l}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
           <TextInput
-            style={[styles.textInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text, marginBottom: 10 }]}
-            placeholder="Valid for how many days? (e.g. 365, empty = no expiry)" placeholderTextColor={theme.subtext}
+            style={[styles.textInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text, marginBottom: 14 }]}
+            placeholder="Or type a number of days" placeholderTextColor={theme.subtext}
             value={days} onChangeText={t => setDays(t.replace(/[^0-9]/g, ''))} keyboardType="number-pad"
           />
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -400,15 +460,18 @@ function TrainingsModal({ cols, siteId, siteName, theme, insetsTop, onClose, onC
           </View>
         </View>
 
-        {cols.length === 0 && <Text style={{ color: theme.muted, textAlign: 'center', marginTop: 20 }}>No trainings yet.</Text>}
+        {cols.length === 0 && <Text style={{ color: theme.muted, textAlign: 'center', marginTop: 12 }}>No trainings yet.</Text>}
         {cols.map((c: Col) => (
-          <View key={c.id} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>{c.name}</Text>
-              <Text style={{ color: theme.muted, fontSize: 12 }}>{c.expiry_days ? `${c.expiry_days} days` : 'No expiry'}</Text>
+          <View key={c.id} style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 12 }]}>
+            <View>
+              <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>{c.name}</Text>
+              <Text style={{ color: theme.muted, fontSize: 13, marginTop: 2 }}>{c.expiry_days ? `Valid for ${c.expiry_days} days` : 'No expiry'}</Text>
             </View>
-            <TouchableOpacity onPress={() => { setEditId(c.id); setName(c.name); setDays(c.expiry_days ? String(c.expiry_days) : ''); }} hitSlop={8}><Pencil color={colors.yellow} size={18} /></TouchableOpacity>
-            <TouchableOpacity onPress={() => remove(c)} hitSlop={8}><Trash2 color="#ef4444" size={18} /></TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <ActionBtn icon={Pencil} label="Edit" theme={theme}
+                onPress={() => { setEditId(c.id); setName(c.name); setDays(c.expiry_days ? String(c.expiry_days) : ''); }} />
+              <ActionBtn icon={Trash2} label="Delete" color={BAD} theme={theme} onPress={() => remove(c)} />
+            </View>
           </View>
         ))}
       </ScrollView>
@@ -592,18 +655,6 @@ function RecordModal({ rec, emps, cols, theme, isDark, insetsTop, onClose, onSav
   );
 }
 
-// ── Scroll container: one scroller on web (so sticky works), nested on phones
-function MatrixScroller({ children, width }: { children: React.ReactNode; width: number }) {
-  if (isWeb) {
-    return <View style={[{ flex: 1, backgroundColor: '#000' }, { overflow: 'auto' } as any]}><View style={{ width }}>{children}</View></View>;
-  }
-  return (
-    <ScrollView horizontal style={{ flex: 1, backgroundColor: '#000' }} contentContainerStyle={{ width }}>
-      <ScrollView nestedScrollEnabled stickyHeaderIndices={[2]} style={{ width }}>{children}</ScrollView>
-    </ScrollView>
-  );
-}
-
 // ── Page ──────────────────────────────────────────────────────────────
 export default function Training() {
   const router = useRouter();
@@ -623,6 +674,7 @@ export default function Training() {
   };
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [docs, setDocs] = useState<TDoc[]>([]);
   const [emps, setEmps] = useState<Emp[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
@@ -631,9 +683,11 @@ export default function Training() {
   const [types, setTypes] = useState<TType[]>([]);
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'soon' | 'expired'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'expired' | 'soon' | 'ok'>('all');
+  const [open, setOpen] = useState<Record<string, boolean>>({});
 
   const [rec, setRec] = useState<Rec | null>(null);
+  const [showManage, setShowManage] = useState(false);
   const [showSites, setShowSites] = useState(false);
   const [showTypes, setShowTypes] = useState(false);
   const [unitFor, setUnitFor] = useState<string | null>(null);
@@ -663,9 +717,10 @@ export default function Training() {
     setActiveSite(cur => (cur === 'unassigned' || siteList.some(x => x.id === cur) ? cur : siteList[0]?.id ?? 'unassigned'));
     setTypes((t.data as TType[]) ?? []);
     setLoading(false);
+    setRefreshing(false);
   }
 
-  // Each site has its own training columns.
+  // Each site has its own list of trainings.
   const cols: Col[] = useMemo(() =>
     types
       .filter(t => t.training_site_id === activeSite)
@@ -684,14 +739,6 @@ export default function Training() {
     return m;
   }, [docs]);
 
-  function statusOf(d: TDoc | undefined, col: Col) {
-    if (!d || !d.document_date) return null;
-    const expiry = d.expiry_date ?? (col.expiry_days ? addDays(d.document_date, col.expiry_days) : null);
-    const left = daysLeft(expiry);
-    const kind: 'valid' | 'soon' | 'expired' = left === null ? 'valid' : left < 0 ? 'expired' : left <= 30 ? 'soon' : 'valid';
-    return { kind, shown: -daysBetween(d.document_date, new Date()) };
-  }
-
   const siteById = useMemo(() => Object.fromEntries(sites.map(s => [s.id, s])), [sites]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -700,24 +747,45 @@ export default function Training() {
   }, [emps, assign]);
   const unassignedCount = useMemo(() => emps.filter(e => !(assign[e.id]?.length)).length, [emps, assign]);
   const activeSiteObj = siteById[activeSite] as Site | undefined;
+  const onUnassigned = activeSite === 'unassigned';
 
   // everyone on the current tab
   const baseEmps = useMemo(
-    () => emps.filter(e => (activeSite === 'unassigned' ? !(assign[e.id]?.length) : (assign[e.id] ?? []).includes(activeSite))),
-    [emps, assign, activeSite],
+    () => emps.filter(e => (onUnassigned ? !(assign[e.id]?.length) : (assign[e.id] ?? []).includes(activeSite))),
+    [emps, assign, activeSite, onUnassigned],
   );
+
+  // one entry per person with the status of each training on this site
+  const people = useMemo(() => baseEmps.map(emp => {
+    const items = cols.map(col => {
+      const doc = cell[`${emp.id}|${col.id}`];
+      return { col, doc, st: statusOf(doc, col) };
+    });
+    const n: Record<Kind, number> = { valid: 0, soon: 0, expired: 0, none: 0 };
+    items.forEach(i => { n[i.st.kind]++; });
+    const rank = n.expired ? 0 : n.soon ? 1 : n.none ? 2 : 3; // people who need attention first
+    const allValid = cols.length > 0 && n.valid === cols.length;
+    return { emp, items, n, rank, allValid };
+  }), [baseEmps, cols, cell]);
+
+  const tiles = useMemo(() => ({
+    expired: people.filter(p => p.n.expired > 0).length,
+    soon: people.filter(p => p.n.soon > 0).length,
+    ok: people.filter(p => p.allValid).length,
+  }), [people]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return baseEmps.filter(e => {
-      if (q && !(e.full_name ?? '').toLowerCase().includes(q)) return false;
-      if (statusFilter !== 'all') {
-        const hit = cols.some(c => statusOf(cell[`${e.id}|${c.id}`], c)?.kind === statusFilter);
-        if (!hit) return false;
-      }
-      return true;
-    });
-  }, [baseEmps, search, statusFilter, cols, cell]);
+    return people
+      .filter(p => {
+        if (q && !(p.emp.full_name ?? '').toLowerCase().includes(q)) return false;
+        if (statusFilter === 'expired' && !p.n.expired) return false;
+        if (statusFilter === 'soon' && !p.n.soon) return false;
+        if (statusFilter === 'ok' && !p.allValid) return false;
+        return true;
+      })
+      .sort((a, b) => a.rank - b.rank || (a.emp.full_name ?? '').localeCompare(b.emp.full_name ?? ''));
+  }, [people, search, statusFilter]);
 
   async function saveEmployeeSites(employeeId: string, ids: string[]) {
     setUnitFor(null);
@@ -738,6 +806,18 @@ export default function Training() {
       : { mode: 'add', employeeId, colId: col.id, locked: true });
   }
 
+  function addRecord() {
+    if (!activeSiteObj) return notify('Pick a site', 'Choose a site first.');
+    if (!cols.length) {
+      notify('Set up trainings first', 'Add the trainings for this site first, then you can record them.');
+      setShowTypes(true);
+      return;
+    }
+    setRec({ mode: 'add', employeeId: '', colId: cols[0].id, locked: false });
+  }
+
+  const kindColor = (k: Kind) => (k === 'valid' ? OK : k === 'soon' ? SOON : k === 'expired' ? BAD : theme.muted);
+
   if (!allowed) {
     return (
       <View style={[styles.container, { backgroundColor: theme.background, alignItems: 'center', justifyContent: 'center', padding: 24 }]}>
@@ -746,200 +826,244 @@ export default function Training() {
     );
   }
 
-  const totalWidth = NO_W + NAME_W + UNIT_W + cols.length * (GUT_W + DATE_W + STAT_W) + GUT_W;
-  const leftW = NO_W + NAME_W;
   const chip = (on: boolean) => [styles.chip, { borderColor: on ? colors.yellow : theme.border, backgroundColor: on ? `${colors.yellow}20` : theme.card }];
   const chipText = (on: boolean) => ({ color: on ? colors.yellow : theme.text, fontSize: 13, fontWeight: '600' as const });
+
+  const Tile = ({ k, icon: Icon, color, label, value }: any) => {
+    const on = statusFilter === k;
+    return (
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={() => setStatusFilter(on ? 'all' : k)}
+        style={[styles.tile, { backgroundColor: theme.card, borderColor: on ? color : theme.border, borderWidth: on ? 2 : 1 }]}
+      >
+        <Icon color={color} size={18} />
+        <Text style={{ color: theme.text, fontSize: 24, fontWeight: '800', marginTop: 4 }}>{value}</Text>
+        <Text style={{ color: theme.subtext, fontSize: 12, fontWeight: '600', textAlign: 'center' }}>{label}</Text>
+      </TouchableOpacity>
+    );
+  };
+
+  const Step = ({ n, title, desc }: { n: number; title: string; desc: string }) => (
+    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+      <View style={styles.stepNum}><Text style={{ color: colors.black, fontWeight: '800' }}>{n}</Text></View>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: theme.text, fontWeight: '700', fontSize: 15 }}>{title}</Text>
+        <Text style={{ color: theme.subtext, fontSize: 13, marginTop: 2, lineHeight: 18 }}>{desc}</Text>
+      </View>
+    </View>
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { paddingTop: insets.top + 12, backgroundColor: theme.card, borderBottomColor: theme.border }]}>
-        <TouchableOpacity onPress={() => router.back()} style={{ width: 40 }}>
+        <TouchableOpacity onPress={() => router.back()} style={{ width: 70 }}>
           <ArrowLeft color={colors.yellow} size={24} />
         </TouchableOpacity>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <GraduationCap color={colors.yellow} size={20} />
           <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Training</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <TouchableOpacity style={[styles.addBtn, { backgroundColor: theme.input }]} onPress={() => (activeSiteObj ? setShowTypes(true) : notify('Pick a site', 'Choose a site tab first, then manage its trainings.'))}>
-            <ListChecks color={colors.yellow} size={18} />
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.addBtn, { backgroundColor: theme.input }]} onPress={() => setShowSites(true)}>
-            <MapPin color={colors.yellow} size={18} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.addBtn}
-            onPress={() => (activeSiteObj ? setRec({ mode: 'add', employeeId: '', colId: cols[0]?.id ?? '', locked: false }) : notify('Pick a site', 'Choose a site tab first.'))}
-          >
-            <Plus color={colors.black} size={20} />
+        <View style={{ width: 70, alignItems: 'flex-end' }}>
+          <TouchableOpacity style={[styles.manageBtn, { backgroundColor: theme.input }]} onPress={() => setShowManage(true)}>
+            <Settings color={colors.yellow} size={16} />
+            <Text style={{ color: theme.text, fontSize: 13, fontWeight: '700' }}>Manage</Text>
           </TouchableOpacity>
         </View>
-      </View>
-
-      <View style={{ padding: 16, paddingBottom: 10, gap: 10 }}>
-        <View style={[styles.search, { backgroundColor: theme.input, borderColor: theme.border }]}>
-          <Search color={theme.muted} size={16} />
-          <TextInput
-            style={{ flex: 1, color: theme.text, fontSize: 14 }}
-            placeholder="Search employee..." placeholderTextColor={theme.subtext}
-            value={search} onChangeText={setSearch}
-          />
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {([...sites.map(s => [s.id, `${s.name} (${counts[s.id] ?? 0})`]), ['unassigned', `Unassigned (${unassignedCount})`]] as [string, string][]).map(([k, l]) => (
-            <TouchableOpacity key={k} onPress={() => setActiveSite(k)} style={chip(activeSite === k)}>
-              <Text style={chipText(activeSite === k)}>{l}</Text>
-            </TouchableOpacity>
-          ))}
-          <View style={{ width: 12 }} />
-          {([['all', 'All'], ['soon', 'Expiring soon'], ['expired', 'Expired']] as const).map(([k, l]) => (
-            <TouchableOpacity key={k} onPress={() => setStatusFilter(k)} style={chip(statusFilter === k)}>
-              <Text style={chipText(statusFilter === k)}>{l}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
       </View>
 
       {loading ? (
         <ActivityIndicator color={colors.yellow} style={{ marginTop: 40 }} />
       ) : (
-        <MatrixScroller width={totalWidth}>
-          {/* 0 · title row */}
-          <View style={{ height: 32, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center' }}>
-            <View style={[{ width: leftW, flexDirection: 'row', alignItems: 'center', height: 32, backgroundColor: '#fff' }, sticky(0, null, 12)]}>
-              <View style={{ width: NO_W, height: 28, borderWidth: 2, borderColor: '#1a73e8' }} />
-              <Text style={{ marginLeft: 10, fontSize: 19, fontWeight: '800', color: '#000', textDecorationLine: 'underline' }} numberOfLines={1}>
-                TRAINING MATRIX & NEED ANALYSIS
-              </Text>
+        <ScrollView
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={colors.yellow} />}
+        >
+          {/* First-time guide */}
+          {sites.length === 0 && (
+            <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 16, padding: 18 }]}>
+              <View>
+                <Text style={{ color: theme.text, fontSize: 18, fontWeight: '800' }}>Let's set up Training</Text>
+                <Text style={{ color: theme.subtext, fontSize: 13, marginTop: 4 }}>It only takes a minute. Do these in order:</Text>
+              </View>
+              <Step n={1} title="Add a site" desc="A site is a group, like a mine or a department." />
+              <Step n={2} title="Add its trainings" desc="For example Medical, Induction, Working at Heights. Say how long each one is valid." />
+              <Step n={3} title="Choose who works there" desc="Pick the employees that belong to the site." />
+              <Step n={4} title="Record training" desc="Upload the certificate and the expiry date is worked out for you." />
+              <TouchableOpacity style={styles.saveBtn} onPress={() => setShowSites(true)}>
+                <Text style={{ color: colors.black, fontWeight: '800', fontSize: 16 }}>Add your first site</Text>
+              </TouchableOpacity>
             </View>
-          </View>
+          )}
 
-          {/* 1 · legend */}
-          <View style={{ backgroundColor: '#000' }}>
-            <View style={[{ width: leftW, backgroundColor: '#000' }, sticky(0, null, 11)]}>
-              <View style={{ height: 30, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' }}>
-                <Text style={{ color: XL.legendRed, fontWeight: '800', fontSize: 12 }}>LEGEND - Date Format must be: YYYY/MM/DD</Text>
-              </View>
-              {([
-                [XL.legendValid, "Training is Valid (Shows for how many days it's been valid)"],
-                [XL.legendSoon, '1 - 30 Days before training expires'],
-                [XL.legendExpired, 'Training has expired'],
-              ] as const).map(([bg, label]) => (
-                <View key={label} style={{ flexDirection: 'row', height: 24 }}>
-                  <View style={{ width: NO_W, backgroundColor: bg }} />
-                  <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', borderBottomWidth: 1, borderStyle: 'dashed', borderColor: '#fff', backgroundColor: '#000' }}>
-                    <Text style={{ color: '#fff', fontWeight: '800', fontSize: 11.5 }} numberOfLines={1}>{label}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-            <View style={{ height: 14 }} />
-          </View>
+          {sites.length > 0 && (
+            <>
+              {/* Site picker */}
+              <Text style={[styles.sectionLabel, { color: theme.subtext }]}>SITE</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
+                {([...sites.map(s => [s.id, `${s.name} (${counts[s.id] ?? 0})`]), ['unassigned', `Not on a site (${unassignedCount})`]] as [string, string][]).map(([k, l]) => (
+                  <TouchableOpacity key={k} onPress={() => { setActiveSite(k); setStatusFilter('all'); }} style={chip(activeSite === k)}>
+                    <Text style={chipText(activeSite === k)}>{l}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
 
-          {/* 2 · column header (sticky) */}
-          <View style={[{ flexDirection: 'row', backgroundColor: '#000', height: HEAD_TOP_H + HEAD_SUB_H }, isWeb ? ({ position: 'sticky', top: 0, zIndex: 20 } as any) : null]}>
-            <View style={[{ flexDirection: 'row', height: HEAD_TOP_H + HEAD_SUB_H, backgroundColor: '#000' }, sticky(0, null, 30)]}>
-              <View style={[styles.hCell, { width: NO_W, borderRightWidth: 2 }]}>
-                <Text style={styles.hBold}>No</Text>
-              </View>
-              <View style={[styles.hCell, { width: NAME_W, borderRightWidth: 2 }]}>
-                <Text style={[styles.hBold, { fontSize: 15 }]}>Name & Surname of Employee</Text>
-              </View>
-            </View>
-            <View style={[styles.hCell, { width: UNIT_W, borderRightWidth: 0, alignItems: 'flex-start', paddingLeft: 4 }]}>
-              <Text style={styles.hBold}>Unit</Text>
-            </View>
-            {cols.map(c => (
-              <View key={c.id} style={{ flexDirection: 'row' }}>
-                <View style={{ width: GUT_W, backgroundColor: '#000' }} />
-                <View>
-                  <View style={{ width: DATE_W + STAT_W, height: HEAD_TOP_H, backgroundColor: XL.headerGrey, justifyContent: 'center', alignItems: 'center', padding: 10, borderBottomWidth: 6, borderColor: '#000' }}>
-                    <Text style={{ textAlign: 'center', fontSize: 15, fontWeight: '800', color: '#000' }}>
-                      {c.name}{' '}
-                      <Text style={{ color: XL.brown }}>{expiryLabel(c.expiry_days) || '(No expiry)'}</Text>
-                    </Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', height: HEAD_SUB_H - 6 }}>
-                    <View style={{ width: DATE_W, backgroundColor: XL.headerGrey, borderRightWidth: 1, borderColor: '#000' }}>
-                      <Rot w={DATE_W} h={HEAD_SUB_H - 6}>
-                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#000', paddingLeft: 8 }}>Date Done</Text>
-                      </Rot>
-                    </View>
-                    <View style={{ width: STAT_W, backgroundColor: XL.headerGrey }}>
-                      <Rot w={STAT_W} h={HEAD_SUB_H - 6}>
-                        <Text style={{ fontSize: 12, lineHeight: 15, fontWeight: '800', color: '#000', textAlign: 'center' }}>
-                          {'Green - Valid\nOrange - 30 Days\nRed - Expired'}
-                        </Text>
-                      </Rot>
-                    </View>
-                  </View>
-                </View>
-              </View>
-            ))}
-            <View style={{ width: GUT_W, backgroundColor: '#000' }} />
-          </View>
-
-          {/* 3.. · employees */}
-          {rows.length === 0 ? (
-            <View style={{ height: 80, justifyContent: 'center', paddingLeft: 20 }}>
-              <Text style={{ color: '#aaa' }}>{sites.length === 0 ? 'No sites yet. Tap the pin button to add your sites.' : baseEmps.length === 0 ? 'Nobody is on this site yet. Tap the pin button, then the people icon next to the site.' : 'No employees match these filters.'}</Text>
-            </View>
-          ) : rows.map((e, i) => {
-            const mine = assign[e.id] ?? [];
-            const unitText = mine.length === 0 ? '' : sites.length > 1 && mine.length === sites.length ? 'All sites' : mine.map(id => siteById[id]?.name).filter(Boolean).join(', ');
-            return (
-              <View key={e.id} style={{ flexDirection: 'row', height: ROW_H, backgroundColor: '#000', marginBottom: 1 }}>
-                <View style={[{ flexDirection: 'row', height: ROW_H, backgroundColor: '#000' }, sticky(0, null, 10)]}>
-                  <View style={[styles.rCell, { width: NO_W, backgroundColor: XL.headerGrey, borderRightWidth: 2 }]}>
-                    <Text style={styles.rText}>{i + 1}</Text>
-                  </View>
-                  <View style={[styles.rCell, { width: NAME_W, backgroundColor: XL.nameGreen, borderRightWidth: 2, alignItems: 'flex-start', paddingLeft: 6 }]}>
-                    <Text style={[styles.rText, { fontSize: 16 }]} numberOfLines={1}>{e.full_name ?? 'Unnamed'}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => setUnitFor(e.id)}
-                  style={[styles.rCell, { width: UNIT_W, backgroundColor: XL.cellGrey }]}
-                >
-                  <Text style={[styles.rText, { fontSize: 13 }]} numberOfLines={1}>{unitText}</Text>
+              {/* Main action */}
+              {!onUnassigned && (
+                <TouchableOpacity style={styles.primaryBtn} onPress={addRecord} activeOpacity={0.85}>
+                  <Plus color={colors.black} size={20} />
+                  <Text style={{ color: colors.black, fontWeight: '800', fontSize: 16 }}>Record a training</Text>
                 </TouchableOpacity>
-                {cols.map(c => {
-                  const d = cell[`${e.id}|${c.id}`];
-                  const st = statusOf(d, c);
+              )}
+
+              {/* Needs setup */}
+              {activeSiteObj && cols.length === 0 && (
+                <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 10 }]}>
+                  <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>No trainings for {activeSiteObj.name} yet</Text>
+                  <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 18 }}>
+                    Add the trainings people on this site need, like Medical or Induction.
+                  </Text>
+                  <TouchableOpacity style={[styles.saveBtn, { height: 46 }]} onPress={() => setShowTypes(true)}>
+                    <Text style={{ color: colors.black, fontWeight: '800' }}>Add trainings</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {activeSiteObj && baseEmps.length === 0 && (
+                <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, gap: 10 }]}>
+                  <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>Nobody is on {activeSiteObj.name} yet</Text>
+                  <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 18 }}>Choose which employees work on this site.</Text>
+                  <TouchableOpacity style={[styles.saveBtn, { height: 46 }]} onPress={() => setSiteEmpsFor(activeSiteObj)}>
+                    <Text style={{ color: colors.black, fontWeight: '800' }}>Choose people</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {onUnassigned && (
+                <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 18 }}>
+                  These employees are not on any site yet. Choose a site for each person to start tracking their training.
+                </Text>
+              )}
+
+              {/* At-a-glance counts, tap one to filter */}
+              {activeSiteObj && cols.length > 0 && baseEmps.length > 0 && (
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <Tile k="expired" icon={AlertTriangle} color={BAD} label="Expired" value={tiles.expired} />
+                  <Tile k="soon" icon={Clock} color={SOON} label="Expiring soon" value={tiles.soon} />
+                  <Tile k="ok" icon={CheckCircle} color={OK} label="Up to date" value={tiles.ok} />
+                </View>
+              )}
+
+              {baseEmps.length > 0 && (
+                <View style={[styles.search, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <Search color={theme.muted} size={16} />
+                  <TextInput
+                    style={{ flex: 1, color: theme.text, fontSize: 14 }}
+                    placeholder="Search employee..." placeholderTextColor={theme.subtext}
+                    value={search} onChangeText={setSearch}
+                  />
+                  {!!search && <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}><X color={theme.muted} size={16} /></TouchableOpacity>}
+                </View>
+              )}
+
+              {statusFilter !== 'all' && (
+                <TouchableOpacity onPress={() => setStatusFilter('all')} style={{ alignSelf: 'flex-start' }}>
+                  <Text style={{ color: colors.yellow, fontWeight: '700', fontSize: 13 }}>
+                    Showing: {statusFilter === 'expired' ? 'expired' : statusFilter === 'soon' ? 'expiring soon' : 'up to date'} · Show everyone
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {/* People */}
+              {rows.map(p => {
+                const e = p.emp;
+                const mine = assign[e.id] ?? [];
+                const unitText = mine.length === 0 ? '' : sites.length > 1 && mine.length === sites.length ? 'All sites' : mine.map(id => siteById[id]?.name).filter(Boolean).join(', ');
+                const worst = p.rank === 0 ? BAD : p.rank === 1 ? SOON : p.rank === 2 ? theme.muted : OK;
+                const isOpen = !!open[e.id];
+
+                if (onUnassigned) {
                   return (
-                    <View key={c.id} style={{ flexDirection: 'row' }}>
-                      <View style={{ width: GUT_W, backgroundColor: '#000' }} />
-                      <TouchableOpacity
-                        activeOpacity={0.7}
-                        onPress={() => openCell(e.id, c)}
-                        style={{ flexDirection: 'row', height: ROW_H }}
-                      >
-                        <View style={[styles.rCell, { width: DATE_W, backgroundColor: st ? XL.cellGrey : XL.emptyGrey, borderRightWidth: 1 }]}>
-                          <Text style={styles.rText}>{fmt(d?.document_date ?? null)}</Text>
-                        </View>
-                        <View style={[styles.rCell, { width: STAT_W, backgroundColor: !st ? XL.emptyGrey : st.kind === 'valid' ? XL.valid : st.kind === 'soon' ? XL.soon : XL.expired }]}>
-                          <Text style={[styles.rText, { fontSize: 16, color: st && st.kind !== 'valid' ? '#fff' : '#000' }]}>{st ? st.shown : ''}</Text>
-                        </View>
-                      </TouchableOpacity>
+                    <View key={e.id} style={[styles.pCard, { backgroundColor: theme.card, borderColor: theme.border, borderLeftColor: theme.muted, padding: 14, gap: 10 }]}>
+                      <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }}>{e.full_name ?? 'Unnamed'}</Text>
+                      <View style={{ flexDirection: 'row' }}>
+                        <ActionBtn icon={MapPin} label="Choose site" color="#3b82f6" theme={theme} onPress={() => setUnitFor(e.id)} />
+                      </View>
                     </View>
                   );
-                })}
-                <View style={{ width: GUT_W, backgroundColor: '#000' }} />
-              </View>
-            );
-          })}
-        </MatrixScroller>
+                }
+
+                return (
+                  <View key={e.id} style={[styles.pCard, { backgroundColor: theme.card, borderColor: theme.border, borderLeftColor: worst }]}>
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => setOpen(o => ({ ...o, [e.id]: !o[e.id] }))}
+                      style={styles.pHead}
+                    >
+                      <View style={{ flex: 1, gap: 8 }}>
+                        <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800' }} numberOfLines={1}>{e.full_name ?? 'Unnamed'}</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                          {cols.length === 0 && <Text style={{ color: theme.muted, fontSize: 12 }}>No trainings set up</Text>}
+                          {p.n.expired > 0 && <Pill color={BAD} text={`${p.n.expired} expired`} />}
+                          {p.n.soon > 0 && <Pill color={SOON} text={`${p.n.soon} expiring soon`} />}
+                          {p.n.none > 0 && <Pill color={theme.muted} text={`${p.n.none} not done`} />}
+                          {p.allValid && <Pill color={OK} text="All up to date" />}
+                        </View>
+                      </View>
+                      {isOpen ? <ChevronUp color={theme.muted} size={20} /> : <ChevronDown color={theme.muted} size={20} />}
+                    </TouchableOpacity>
+
+                    {isOpen && (
+                      <View style={{ borderTopWidth: 1, borderTopColor: theme.border }}>
+                        {p.items.map(({ col, doc, st }) => (
+                          <TouchableOpacity
+                            key={col.id}
+                            activeOpacity={0.7}
+                            onPress={() => openCell(e.id, col)}
+                            style={[styles.iRow, { borderBottomColor: theme.border }]}
+                          >
+                            <View style={[styles.dot, { backgroundColor: kindColor(st.kind) }]} />
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 14 }}>{col.name}</Text>
+                              <Text style={{ color: st.kind === 'none' ? theme.muted : kindColor(st.kind), fontSize: 13, marginTop: 2, fontWeight: '600' }}>{st.text}</Text>
+                              {!!doc?.document_date && <Text style={{ color: theme.muted, fontSize: 12, marginTop: 1 }}>Done {fmt(doc.document_date)}</Text>}
+                            </View>
+                            <View style={[styles.rowBtn, doc ? { borderColor: theme.border, backgroundColor: theme.input } : { borderColor: colors.yellow, backgroundColor: colors.yellow }]}>
+                              <Text style={{ color: doc ? theme.text : colors.black, fontSize: 13, fontWeight: '700' }}>{doc ? 'Update' : 'Add'}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        ))}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12 }}>
+                          <Text style={{ color: theme.muted, fontSize: 12, flex: 1 }} numberOfLines={2}>Site: {unitText || 'none'}</Text>
+                          <ActionBtn icon={MapPin} label="Change site" theme={theme} onPress={() => setUnitFor(e.id)} />
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+
+              {baseEmps.length > 0 && rows.length === 0 && (
+                <Text style={{ color: theme.muted, textAlign: 'center', marginTop: 16 }}>No employees match.</Text>
+              )}
+            </>
+          )}
+        </ScrollView>
       )}
 
+      {showManage && (
+        <ManageSheet
+          siteName={activeSiteObj?.name} theme={theme}
+          onClose={() => setShowManage(false)}
+          onTrainings={() => { setShowManage(false); setShowTypes(true); }}
+          onSites={() => { setShowManage(false); setShowSites(true); }}
+        />
+      )}
       {unitFor && (
         <EmployeeSitesModal
           emp={emps.find(e => e.id === unitFor)} sites={sites} selected={assign[unitFor] ?? []} theme={theme}
           onClose={() => setUnitFor(null)} onSave={(ids: string[]) => saveEmployeeSites(unitFor, ids)}
         />
       )}
-
       {rec && (
         <RecordModal
           key={`${rec.mode}-${rec.doc?.id ?? rec.employeeId}-${rec.colId}`}
@@ -959,8 +1083,8 @@ export default function Training() {
           onClose={() => setSiteEmpsFor(null)} onChanged={load}
         />
       )}
-      {showTypes && (
-        <TrainingsModal cols={cols} siteId={activeSite} siteName={activeSiteObj?.name ?? ''} theme={theme} insetsTop={insets.top}
+      {showTypes && activeSiteObj && (
+        <TrainingsModal cols={cols} siteId={activeSite} siteName={activeSiteObj.name} theme={theme} insetsTop={insets.top}
           onClose={() => setShowTypes(false)} onChanged={load} />
       )}
     </View>
@@ -970,10 +1094,23 @@ export default function Training() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 14, borderBottomWidth: 1 },
-  addBtn: { backgroundColor: colors.yellow, width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  smallBtn: { backgroundColor: colors.yellow, width: 48, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  body: { padding: 16, gap: 14, width: '100%', maxWidth: 900, alignSelf: 'center', paddingBottom: 60 },
+  manageBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 18, paddingHorizontal: 12, height: 36 },
+  sectionLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginBottom: -6 },
+  primaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.yellow, borderRadius: 14, height: 52 },
+  addSiteBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.yellow, borderRadius: 12, paddingHorizontal: 16, height: 48 },
+  tile: { flex: 1, borderRadius: 14, paddingVertical: 12, paddingHorizontal: 6, alignItems: 'center' },
+  stepNum: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.yellow, alignItems: 'center', justifyContent: 'center' },
+  pCard: { borderWidth: 1, borderLeftWidth: 5, borderRadius: 16, overflow: 'hidden' },
+  pHead: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14 },
+  iRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
+  dot: { width: 12, height: 12, borderRadius: 6 },
+  rowBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 },
+  actBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
+  manageItem: { flexDirection: 'row', alignItems: 'center', gap: 14, borderWidth: 1, borderRadius: 14, padding: 14 },
+  manageIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.yellow, alignItems: 'center', justifyContent: 'center' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, height: 44 },
-  chip: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 7 },
+  chip: { borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8 },
   card: { borderWidth: 1, borderRadius: 14, padding: 14 },
   label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
   textInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 48 },
@@ -984,8 +1121,4 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: colors.yellow, borderRadius: 14, height: 52, alignItems: 'center', justifyContent: 'center' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 20 },
   sheet: { width: '100%', maxWidth: 420, borderWidth: 1, borderRadius: 16, overflow: 'hidden' },
-  hCell: { backgroundColor: XL.headerGrey, alignItems: 'center', justifyContent: 'center', borderColor: '#000' },
-  hBold: { fontSize: 15, fontWeight: '800', color: '#000', textAlign: 'center' },
-  rCell: { height: ROW_H, alignItems: 'center', justifyContent: 'center', borderColor: '#000', paddingHorizontal: 4 },
-  rText: { fontSize: 15, color: '#000' },
 });

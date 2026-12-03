@@ -61,6 +61,9 @@ function TechnicianJobs() {
   const [userId, setUserId] = useState<string | null>(null);
   const [acceptTarget, setAcceptTarget] = useState<string | null>(null);
   const [accepting, setAccepting] = useState(false);
+  const [releaseTarget, setReleaseTarget] = useState<Callout | null>(null);
+  const [releaseReason, setReleaseReason] = useState('');
+  const [releasing, setReleasing] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -160,6 +163,32 @@ const [slipImage, setSlipImage] = useState<{ uri: string; mimeType?: string } | 
     } finally {
       setAccepting(false);
       setAcceptTarget(null);
+      fetchData();
+    }
+  }
+
+  // Technician can no longer do an accepted job: it goes back to the open list
+  // for everyone in the right branches and the admins are notified.
+  // Done in the database (release_callout) so it is atomic and can't be faked.
+  async function confirmRelease() {
+    if (!releaseTarget || releasing) return;
+    setReleasing(true);
+    try {
+      const { error } = await supabase.rpc('release_callout', {
+        p_callout_id: releaseTarget.id,
+        p_reason: releaseReason.trim() || null,
+      });
+      if (error) {
+        showToast('error', `Could not release callout: ${error.message}`);
+      } else {
+        showToast('success', 'Callout released. It is open to other technicians again and the admins have been told.');
+      }
+    } catch (e: any) {
+      showToast('error', `Could not release callout: ${e?.message ?? 'unknown error'}`);
+    } finally {
+      setReleasing(false);
+      setReleaseTarget(null);
+      setReleaseReason('');
       fetchData();
     }
   }
@@ -376,6 +405,50 @@ async function uploadSlip(uri: string, calloutId: string, mimeType?: string): Pr
         </View>
       </Modal>
 
+      <Modal
+        visible={!!releaseTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!releasing) setReleaseTarget(null); }}
+      >
+        <View style={styles.confirmBackdrop}>
+          <View style={[styles.confirmCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.confirmTitle, { color: theme.text }]}>Can't do this callout?</Text>
+            <Text style={[styles.confirmBody, { color: theme.subtext, marginBottom: 12 }]}>
+              {releaseTarget ? `"${releaseTarget.title}" at ${releaseTarget.site_name} ` : ''}
+              will go back to the list for all technicians and the admins will be notified.
+            </Text>
+            <TextInput
+              style={[styles.releaseInput, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+              placeholder="Reason (optional)"
+              placeholderTextColor={theme.subtext}
+              value={releaseReason}
+              onChangeText={setReleaseReason}
+              multiline
+              editable={!releasing}
+            />
+            <View style={styles.confirmRow}>
+              <TouchableOpacity
+                style={[styles.confirmBtn, { borderWidth: 1, borderColor: theme.border }]}
+                onPress={() => { setReleaseTarget(null); setReleaseReason(''); }}
+                disabled={releasing}
+              >
+                <Text style={{ color: theme.text, fontWeight: '600' }}>Keep it</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.confirmBtn, { backgroundColor: '#ef4444' }, releasing && { opacity: 0.6 }]}
+                onPress={confirmRelease}
+                disabled={releasing}
+              >
+                {releasing
+                  ? <ActivityIndicator color={colors.white} />
+                  : <Text style={{ color: colors.white, fontWeight: '700' }}>Release it</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <ScrollView
         style={[styles.container, { backgroundColor: theme.background }]}
         refreshControl={
@@ -443,6 +516,12 @@ async function uploadSlip(uri: string, calloutId: string, mimeType?: string): Pr
                     <Text style={styles.completeBtnText}>Complete Job</Text>
                   </TouchableOpacity>
                 </View>
+                <TouchableOpacity
+                  style={styles.releaseBtn}
+                  onPress={() => { setReleaseReason(''); setReleaseTarget(callout); }}
+                >
+                  <Text style={styles.releaseBtnText}>Can't do it anymore</Text>
+                </TouchableOpacity>
               </View>
             ))}
           </View>
@@ -791,6 +870,15 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   acceptBtnText: { color: colors.black, fontWeight: '700', fontSize: 15 },
+  releaseBtn: {
+    borderWidth: 1, borderColor: '#ef4444', borderRadius: 8,
+    paddingVertical: 9, alignItems: 'center', marginTop: 10,
+  },
+  releaseBtnText: { color: '#ef4444', fontWeight: '700', fontSize: 13 },
+  releaseInput: {
+    borderWidth: 1, borderRadius: 12, padding: 12, minHeight: 70,
+    fontSize: 15, textAlignVertical: 'top', marginBottom: 16,
+  },
   emptyCard: {
     padding: 48,
     borderRadius: 16,

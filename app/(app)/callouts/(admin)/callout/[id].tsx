@@ -10,8 +10,6 @@ import { supabase } from '../../../../../lib/supabase';
 import { formatTime } from '../../../../../lib/formatTime';
 import { notify, confirm } from '../../../../../lib/notify';
 import { useAccess } from '../../../../../context/AccessContext';
-import ResendCalloutModal from '../../../../../components/ResendCalloutModal';
-import { sentSummary } from '../../../../../lib/resendCallout';
 import { calcHours, crossesMidnight, fmtHours, fmtHM, r2 } from '../../../../../lib/callouts';
 
 const colors = {
@@ -55,9 +53,6 @@ type Callout = {
   approved: boolean | null;
   approved_at: string | null;
   approved_by: string | null;
-  branch_ids: string[] | null;
-  resend_count: number | null;
-  last_sent_at: string | null;
 };
 
 export default function CalloutDetail() {
@@ -86,8 +81,8 @@ const [savingInvoice, setSavingInvoice] = useState(false);
   const [apInvoice, setApInvoice] = useState('');
   const [apSlip, setApSlip] = useState('');
   const [approving, setApproving] = useState(false);
-  const [resendOpen, setResendOpen] = useState(false);
   const [approverName, setApproverName] = useState<string | null>(null);
+  const [releases, setReleases] = useState<{ id: string; reason: string | null; released_at: string; tech: string | null }[]>([]);
 
   const theme = {
     background: isDark ? colors.black : '#f8fafc',
@@ -112,6 +107,13 @@ const [savingInvoice, setSavingInvoice] = useState(false);
 
     if (data) {
       setCallout(data);
+      // Who handed this job back, and why (admin/HR/superuser can read this log)
+      const { data: rel } = await supabase
+        .from('callout_releases')
+        .select('id, reason, released_at, tech:technician_id(full_name)')
+        .eq('callout_id', data.id)
+        .order('released_at', { ascending: false });
+      setReleases(((rel as any[]) ?? []).map(r => ({ id: r.id, reason: r.reason, released_at: r.released_at, tech: r.tech?.full_name ?? null })));
       if (data.approved_by) {
         const { data: who } = await supabase.from('profiles').select('full_name').eq('id', data.approved_by).maybeSingle();
         setApproverName(who?.full_name ?? null);
@@ -446,6 +448,24 @@ async function deleteCallout() {
           )}
         </View>
 
+        {/* Release history */}
+        {releases.length > 0 && (
+          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Released by technicians</Text>
+            {releases.map(r => (
+              <View key={r.id} style={{ marginBottom: 10 }}>
+                <Text style={{ color: '#ef4444', fontWeight: '700' }}>
+                  {r.tech ?? 'A technician'} could not do this callout
+                </Text>
+                <Text style={{ color: theme.subtext, fontSize: 12, marginTop: 2 }}>
+                  {new Date(r.released_at).toLocaleString('en-ZA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                </Text>
+                {!!r.reason && <Text style={{ color: theme.text, marginTop: 4 }}>"{r.reason}"</Text>}
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* Completion Details */}
         {callout.status === 'completed' && (
           <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -601,19 +621,6 @@ async function deleteCallout() {
   )}
 </View>
 
-        {/* Resend — still waiting for a technician */}
-        {callout.status === 'pending' && (
-          <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <Text style={[styles.sectionTitle, { color: theme.text, marginBottom: 4 }]}>Nobody taken it?</Text>
-            <Text style={{ color: theme.subtext, fontSize: 13, marginBottom: 12 }}>
-              Send the notification again so technicians who missed it can pick it up. {sentSummary(callout.resend_count, callout.last_sent_at)}.
-            </Text>
-            <TouchableOpacity style={styles.resendBtn} onPress={() => setResendOpen(true)} activeOpacity={0.85}>
-              <Text style={styles.resendBtnText}>Resend callout</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
         {/* Cancel — pending or accepted only */}
         {canEditOrCancel && (
           <TouchableOpacity
@@ -702,14 +709,6 @@ async function deleteCallout() {
     </TouchableOpacity>
   </ScrollView>
 </Modal>
-      <ResendCalloutModal
-        visible={resendOpen}
-        callout={callout}
-        isDark={isDark}
-        onClose={() => setResendOpen(false)}
-        onSent={fetchCallout}
-      />
-
       {/* Approve Modal */}
       <Modal visible={approveModal} animationType="slide" transparent={false} onRequestClose={() => setApproveModal(false)}>
         <ScrollView
@@ -884,8 +883,6 @@ async function deleteCallout() {
 
 
 const styles = StyleSheet.create({
-  resendBtn: { backgroundColor: colors.yellow, borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
-  resendBtnText: { color: colors.black, fontWeight: '800', fontSize: 15 },
   approveBtn: { backgroundColor: '#10b981', borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
   approveBtnText: { color: colors.black, fontWeight: '800', fontSize: 15 },
   reopenBtn: { borderWidth: 1, borderRadius: 12, height: 48, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
