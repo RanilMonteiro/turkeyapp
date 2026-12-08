@@ -2,14 +2,14 @@ import { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
   ScrollView, Platform, useWindowDimensions,
-  useColorScheme, Image
+  useColorScheme
 } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
 import { LogOut, Menu, X } from 'lucide-react-native';
+import { signOutAndUnregister } from '../lib/pushNotifications';
 import { supabase } from '../lib/supabase';
 import { useAccess } from '../context/AccessContext';
 import Avatar from './Avatar';
-import ApprovalCountBadge, { ALERT_RED } from './ApprovalBadge';
 import {
   FEATURE_GROUP_LABELS, FEATURE_GROUP_ORDER, HOME_ICON, findActiveId,
 } from '../constants/features';
@@ -45,7 +45,7 @@ export default function WebLayout({ children }: Props) {
   const { width } = useWindowDimensions();
   const isDark = useColorScheme() === 'dark';
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const { role, fullName, avatarUrl, sidebarFeatures, homeRoute, pendingApprovals } = useAccess();
+  const { role, fullName, avatarUrl, sidebarFeatures, homeRoute } = useAccess();
   const isWeb = Platform.OS === 'web';
   const isDesktop = width >= 768;
 
@@ -89,40 +89,36 @@ export default function WebLayout({ children }: Props) {
   const roleLabel = role === 'hr' ? 'HR' : role.charAt(0).toUpperCase() + role.slice(1);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutAndUnregister();
     router.replace('/(auth)/login' as any);
   }
 
   function renderItem(item: { id: string; title: string; icon: any; route: string }) {
     const isActive = item.id === activeId;
-    const alert = item.id === 'my-approvals' && pendingApprovals > 0;
     return (
       <TouchableOpacity
         key={item.id}
         style={[
           styles.navItem,
-          isActive && { backgroundColor: `${colors.yellow}15` },
-          alert && { backgroundColor: `${ALERT_RED}18` }
+          isActive && { backgroundColor: `${colors.yellow}15` }
         ]}
         onPress={() => router.push(item.route as any)}
         activeOpacity={0.7}
       >
         <item.icon
-          color={alert ? ALERT_RED : isActive ? colors.yellow : theme.muted}
+          color={isActive ? colors.yellow : theme.muted}
           size={17}
         />
         <Text style={[
           styles.navLabel,
           {
-            color: alert ? ALERT_RED : isActive ? colors.yellow : theme.subtext,
-            fontWeight: isActive || alert ? '700' : '400',
+            color: isActive ? colors.yellow : theme.subtext,
+            fontWeight: isActive ? '700' : '400',
           }
         ]}>
           {item.title}
         </Text>
-        {alert
-          ? <ApprovalCountBadge count={pendingApprovals} />
-          : isActive && <View style={styles.activeDot} />}
+        {isActive && <View style={styles.activeDot} />}
       </TouchableOpacity>
     );
   }
@@ -136,11 +132,9 @@ export default function WebLayout({ children }: Props) {
 
           {/* Logo */}
           <View style={[styles.logoRow, { borderBottomColor: theme.border }]}>
-            <Image
-              source={require('../assets/images/turnkey-logo.png')}
-              style={styles.logoImage}
-              resizeMode="contain"
-            />
+            <View style={styles.logoBox}>
+              <Text style={styles.logoLetter}>T</Text>
+            </View>
             <Text style={[styles.logoName, { color: isDark ? colors.yellow : '#1e293b' }]}>
               TURNKEY
             </Text>
@@ -239,7 +233,15 @@ const styles = StyleSheet.create({
     gap: 10,
     borderBottomWidth: 1,
   },
-  logoImage: { width: 34, height: 34 },
+  logoBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: colors.yellow,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoLetter: { color: colors.black, fontWeight: '800', fontSize: 18 },
   logoName: { fontSize: 16, fontWeight: '800', letterSpacing: 2 },
   userRow: {
     flexDirection: 'row',

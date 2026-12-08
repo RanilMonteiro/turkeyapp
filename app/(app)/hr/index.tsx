@@ -3,10 +3,10 @@ import { View, Text, ScrollView, TouchableOpacity, StyleSheet, useColorScheme } 
 import { useFocusEffect } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { LogOut, Bell } from 'lucide-react-native';
+import { signOutAndUnregister } from '../../../lib/pushNotifications';
 import { supabase } from '../../../lib/supabase';
 import { useAccess } from '../../../context/AccessContext';
 import Avatar from '../../../components/Avatar';
-import ApprovalCountBadge, { ALERT_RED, alertCardStyle } from '../../../components/ApprovalBadge';
 
 const colors = {
   yellow: '#fbbf24',
@@ -26,7 +26,7 @@ const colors = {
 export default function HRDashboard() {
   const router = useRouter();
   const isDark = useColorScheme() === 'dark';
-  const { fullName, avatarUrl, dashboardFeatures: features, pendingApprovals } = useAccess();
+  const { fullName, avatarUrl, dashboardFeatures: features } = useAccess();
 
   // Leave forms that have been fully approved / declined and still need HR action
   const [pendingActions, setPendingActions] = useState(0);
@@ -59,7 +59,7 @@ export default function HRDashboard() {
   };
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutAndUnregister();
     router.replace('/(auth)/login' as any);
   }
 
@@ -112,31 +112,27 @@ export default function HRDashboard() {
 
       {/* Features Grid */}
       <View style={styles.grid}>
-        {features.map((feature) => {
-          const alert = feature.id === 'my-approvals' && pendingApprovals > 0;
-          return (
+        {features.map((feature) => (
           <TouchableOpacity
             key={feature.id}
             style={[styles.card, {
               backgroundColor: theme.card,
-              borderTopColor: alert ? ALERT_RED : colors.yellow,
-            }, alert && alertCardStyle]}
+              borderTopColor: colors.yellow,
+            }]}
             onPress={() => router.push(feature.route as any)}
             activeOpacity={0.8}
           >
-            {alert && <ApprovalCountBadge count={pendingApprovals} floating />}
-            <View style={[styles.iconContainer, { backgroundColor: `${alert ? ALERT_RED : colors.yellow}20` }]}>
-              <feature.icon color={alert ? ALERT_RED : colors.yellow} size={32} />
+            <View style={[styles.iconContainer, { backgroundColor: `${colors.yellow}20` }]}>
+              <feature.icon color={colors.yellow} size={32} />
             </View>
-            <Text style={[styles.featureTitle, { color: isDark ? colors.gray[200] : '#1e293b' }, alert && { color: ALERT_RED }]}>
+            <Text style={[styles.featureTitle, { color: isDark ? colors.gray[200] : '#1e293b' }]}>
               {feature.title}
             </Text>
             <Text style={[styles.featureDescription, { color: theme.subtext }]}>
               {feature.description}
             </Text>
           </TouchableOpacity>
-          );
-        })}
+        ))}
       </View>
     </ScrollView>
   );

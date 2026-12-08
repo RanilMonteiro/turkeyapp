@@ -1,6 +1,7 @@
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, useColorScheme } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LogOut } from 'lucide-react-native';
+import { signOutAndUnregister } from '../../../lib/pushNotifications';
 import { supabase } from '../../../lib/supabase';
 import { useAccess } from '../../../context/AccessContext';
 import Avatar from '../../../components/Avatar';
@@ -26,7 +27,7 @@ export default function TechnicianDashboard() {
   const { fullName, avatarUrl, dashboardFeatures: features } = useAccess();
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    await signOutAndUnregister();
     router.replace('/(auth)/login' as any);
   }
 
