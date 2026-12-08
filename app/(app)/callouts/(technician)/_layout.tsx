@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { List, CheckCircle } from 'lucide-react-native';
+import { List, CheckCircle, FileText } from 'lucide-react-native';
 import { useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -62,6 +62,17 @@ export default function TechnicianCalloutsLayout() {
           title: 'My Jobs',
           tabBarIcon: ({ color, size }) => <CheckCircle color={color} size={size} />,
         }}
+      />
+      <Tabs.Screen
+        name="overtime-form"
+        options={{
+          title: 'OT Form',
+          tabBarIcon: ({ color, size }) => <FileText color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="overtime-new"
+        options={{ href: null, title: 'Overtime Form' }}
       />
     </Tabs>
   );

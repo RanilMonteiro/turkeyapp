@@ -70,7 +70,8 @@ export default function FormsList() {
     ]);
 
     const hiddenIds = new Set((hidden ?? []).map(h => h.template_id));
-    const visible = (allTemplates ?? []).filter(t => !hiddenIds.has(t.id));
+    // The overtime form lives in the Callouts tabs, not in this list
+    const visible = (allTemplates ?? []).filter(t => !hiddenIds.has(t.id) && t.category !== 'overtime');
 
     setTemplates(visible);
     setLoading(false);

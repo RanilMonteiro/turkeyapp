@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, Plus, Calendar, Users, Timer } from 'lucide-react-native';
+import { LayoutDashboard, Plus, Calendar, Users, Timer, FileText } from 'lucide-react-native';
 import { useAccess } from '../../../../context/AccessContext';
 import { useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -88,6 +88,13 @@ export default function AdminCalloutsLayout() {
           // only for admins switched on for "Callout approval & overtime"
           href: can('approve_callouts') ? undefined : null,
           tabBarIcon: ({ color, size }) => <Timer color={color} size={size} />,
+        }}
+      />
+ <Tabs.Screen
+        name="overtime-forms"
+        options={{
+          title: 'OT Forms',
+          tabBarIcon: ({ color, size }) => <FileText color={color} size={size} />,
         }}
       />
  <Tabs.Screen

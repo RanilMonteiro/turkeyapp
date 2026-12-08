@@ -82,7 +82,8 @@ export default function FillFormForEmployee() {
       .select('*')
       .eq('is_active', true)
       .order('name');
-    if (data) setAllTemplates(data);
+    // The overtime form is filled in by the technician from the Callouts tabs
+    if (data) setAllTemplates(data.filter((t: any) => t.category !== 'overtime'));
     setLoading(false);
   }
 
