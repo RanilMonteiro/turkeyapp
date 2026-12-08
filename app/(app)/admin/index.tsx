@@ -66,29 +66,31 @@ export default function AdminDashboard() {
 
       {/* Features */}
       <View style={styles.grid}>
-        {features.map((feature) => (
+        {features.map((feature) => {
+          const hot = feature.id === 'my-approvals' && pendingApprovals > 0; // my turn: card goes red
+          return (
           <TouchableOpacity
             key={feature.id}
             style={[styles.card, {
               backgroundColor: isDark ? colors.gray[900] : colors.white,
               borderTopColor: colors.yellow,
             },
-              feature.id === 'my-approvals' && pendingApprovals > 0 && alertCardStyle]}
+              hot && alertCardStyle]}
             onPress={() => router.push(feature.route as any)}
             activeOpacity={0.8}
           >
-            {feature.id === 'my-approvals' && <ApprovalCountBadge count={pendingApprovals} floating />}
-            <View style={[styles.iconContainer, { backgroundColor: `${colors.yellow}20` }]}>
-              <feature.icon color={colors.yellow} size={32} />
+            {feature.id === 'my-approvals' && <ApprovalCountBadge count={pendingApprovals} floating onRed />}
+            <View style={[styles.iconContainer, { backgroundColor: hot ? 'rgba(255,255,255,0.22)' : `${colors.yellow}20` }]}>
+              <feature.icon color={hot ? '#ffffff' : colors.yellow} size={32} />
             </View>
-            <Text style={[styles.featureTitle, { color: isDark ? colors.gray[200] : colors.gray[800] }]}>
+            <Text style={[styles.featureTitle, { color: hot ? '#ffffff' : isDark ? colors.gray[200] : colors.gray[800] }]}>
               {feature.title}
             </Text>
-            <Text style={[styles.featureDescription, { color: isDark ? colors.gray[400] : colors.gray[500] }]}>
+            <Text style={[styles.featureDescription, { color: hot ? 'rgba(255,255,255,0.9)' : isDark ? colors.gray[400] : colors.gray[500] }]}>
               {feature.description}
             </Text>
           </TouchableOpacity>
-        ))}
+        ); })}
       </View>
     </ScrollView>
   );

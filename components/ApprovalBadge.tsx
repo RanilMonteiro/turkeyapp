@@ -6,18 +6,22 @@ export const ALERT_RED = '#dc2626';
 
 // Extra style for a red-alert dashboard card.
 export const alertCardStyle: ViewStyle = {
+  backgroundColor: ALERT_RED,
   borderWidth: 1.5,
   borderColor: ALERT_RED,
+  borderTopColor: ALERT_RED,
 };
 
 type Props = {
   count: number;
   /** Pin to the top-right corner of a card instead of sitting in a row. */
   floating?: boolean;
+  /** Use on a red background: white badge with a red number. */
+  onRed?: boolean;
   style?: StyleProp<ViewStyle>;
 };
 
-export default function ApprovalCountBadge({ count, floating, style }: Props) {
+export default function ApprovalCountBadge({ count, floating, onRed, style }: Props) {
   if (count <= 0) return null;
   return (
     <View
@@ -27,7 +31,7 @@ export default function ApprovalCountBadge({ count, floating, style }: Props) {
           height: 22,
           paddingHorizontal: 6,
           borderRadius: 11,
-          backgroundColor: ALERT_RED,
+          backgroundColor: onRed ? '#ffffff' : ALERT_RED,
           alignItems: 'center',
           justifyContent: 'center',
         },
@@ -37,7 +41,7 @@ export default function ApprovalCountBadge({ count, floating, style }: Props) {
         style,
       ]}
     >
-      <Text style={{ color: '#ffffff', fontSize: 12, fontWeight: '800' }}>
+      <Text style={{ color: onRed ? ALERT_RED : '#ffffff', fontSize: 12, fontWeight: '700' }}>
         {count > 99 ? '99+' : count}
       </Text>
     </View>

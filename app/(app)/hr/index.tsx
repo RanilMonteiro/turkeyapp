@@ -113,29 +113,31 @@ export default function HRDashboard() {
 
       {/* Features Grid */}
       <View style={styles.grid}>
-        {features.map((feature) => (
+        {features.map((feature) => {
+          const hot = feature.id === 'my-approvals' && pendingApprovals > 0; // my turn: card goes red
+          return (
           <TouchableOpacity
             key={feature.id}
             style={[styles.card, {
               backgroundColor: theme.card,
               borderTopColor: colors.yellow,
             },
-              feature.id === 'my-approvals' && pendingApprovals > 0 && alertCardStyle]}
+              hot && alertCardStyle]}
             onPress={() => router.push(feature.route as any)}
             activeOpacity={0.8}
           >
-            {feature.id === 'my-approvals' && <ApprovalCountBadge count={pendingApprovals} floating />}
-            <View style={[styles.iconContainer, { backgroundColor: `${colors.yellow}20` }]}>
-              <feature.icon color={colors.yellow} size={32} />
+            {feature.id === 'my-approvals' && <ApprovalCountBadge count={pendingApprovals} floating onRed />}
+            <View style={[styles.iconContainer, { backgroundColor: hot ? 'rgba(255,255,255,0.22)' : `${colors.yellow}20` }]}>
+              <feature.icon color={hot ? '#ffffff' : colors.yellow} size={32} />
             </View>
-            <Text style={[styles.featureTitle, { color: isDark ? colors.gray[200] : '#1e293b' }]}>
+            <Text style={[styles.featureTitle, { color: hot ? '#ffffff' : isDark ? colors.gray[200] : '#1e293b' }]}>
               {feature.title}
             </Text>
-            <Text style={[styles.featureDescription, { color: theme.subtext }]}>
+            <Text style={[styles.featureDescription, { color: hot ? 'rgba(255,255,255,0.9)' : theme.subtext }]}>
               {feature.description}
             </Text>
           </TouchableOpacity>
-        ))}
+        ); })}
       </View>
     </ScrollView>
   );
