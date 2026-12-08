@@ -6,6 +6,7 @@ import { LogOut, Bell } from 'lucide-react-native';
 import { signOutAndUnregister } from '../../../lib/pushNotifications';
 import { supabase } from '../../../lib/supabase';
 import { useAccess } from '../../../context/AccessContext';
+import ApprovalCountBadge, { alertCardStyle } from '../../../components/ApprovalBadge';
 import Avatar from '../../../components/Avatar';
 
 const colors = {
@@ -26,7 +27,7 @@ const colors = {
 export default function HRDashboard() {
   const router = useRouter();
   const isDark = useColorScheme() === 'dark';
-  const { fullName, avatarUrl, dashboardFeatures: features } = useAccess();
+  const { fullName, avatarUrl, dashboardFeatures: features, pendingApprovals } = useAccess();
 
   // Leave forms that have been fully approved / declined and still need HR action
   const [pendingActions, setPendingActions] = useState(0);
@@ -118,10 +119,12 @@ export default function HRDashboard() {
             style={[styles.card, {
               backgroundColor: theme.card,
               borderTopColor: colors.yellow,
-            }]}
+            },
+              feature.id === 'my-approvals' && pendingApprovals > 0 && alertCardStyle]}
             onPress={() => router.push(feature.route as any)}
             activeOpacity={0.8}
           >
+            {feature.id === 'my-approvals' && <ApprovalCountBadge count={pendingApprovals} floating />}
             <View style={[styles.iconContainer, { backgroundColor: `${colors.yellow}20` }]}>
               <feature.icon color={colors.yellow} size={32} />
             </View>
