@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet, TextInput,
-  useColorScheme, ActivityIndicator, Platform, Image, KeyboardAvoidingView,
+  useColorScheme, ActivityIndicator, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Camera, Image as ImageIcon, X, PenLine, CheckCircle } from 'lucide-react-native';
+import { ArrowLeft, Camera, Paperclip, X, CheckCircle, ChevronDown } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import RequirePermission from '../../../../components/RequirePermission';
@@ -43,26 +43,50 @@ async function fileToUint8Array(uri: string): Promise<Uint8Array> {
 type UiTheme = { card: string; border: string; input: string; text: string; subtext: string; muted: string };
 
 // Defined OUTSIDE the screen so typing never remounts them (which would drop keyboard focus).
-function Label({ theme, children }: { theme: UiTheme; children: string }) {
-  return <Text style={[styles.label, { color: theme.subtext }]}>{children}</Text>;
-}
-function Field({ theme, label, value, onChange, placeholder, keyboard }: any) {
+// One row of the form: small grey label, the control, and a divider line underneath (same as the other forms).
+function Group({ theme, label, last, children }: { theme: UiTheme; label: string; last?: boolean; children: React.ReactNode }) {
   return (
-    <View style={{ marginBottom: 14 }}>
-      <Label theme={theme}>{label}</Label>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
-        value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.muted} keyboardType={keyboard}
-      />
+    <View style={[styles.fieldGroup, !last && { borderBottomWidth: 1, borderBottomColor: theme.border }]}>
+      <Text style={[styles.fieldLabel, { color: theme.subtext }]}>{label}</Text>
+      {children}
     </View>
   );
 }
-function Card({ theme, title, children }: { theme: UiTheme; title: string; children: React.ReactNode }) {
+function TextField({ theme, value, onChange, placeholder, autoCapitalize }: any) {
   return (
-    <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-      <Text style={[styles.cardTitle, { color: theme.text }]}>{title}</Text>
-      {children}
-    </View>
+    <TextInput
+      style={[styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }]}
+      value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.muted}
+      autoCapitalize={autoCapitalize}
+    />
+  );
+}
+// Same dropdown the other forms use: tap to open the list, tap an option to pick it.
+function Dropdown({ theme, value, options, placeholder, open, onToggle, onSelect, scroll }: {
+  theme: UiTheme; value: string | null; options: string[]; placeholder: string;
+  open: boolean; onToggle: () => void; onSelect: (v: string) => void; scroll?: boolean;
+}) {
+  const items = options.map(o => (
+    <TouchableOpacity
+      key={o}
+      style={[styles.dropdownItem, { borderBottomColor: theme.border }, value === o && { backgroundColor: `${colors.yellow}20` }]}
+      onPress={() => onSelect(o)}
+    >
+      <Text style={[styles.dropdownItemText, { color: value === o ? colors.yellow : theme.text }]}>{o}</Text>
+    </TouchableOpacity>
+  ));
+  return (
+    <>
+      <TouchableOpacity style={[styles.pickerBtn, { backgroundColor: theme.input, borderColor: theme.border }]} onPress={onToggle}>
+        <Text style={[styles.pickerBtnText, { color: value ? theme.text : theme.muted }]}>{value ?? placeholder}</Text>
+        <ChevronDown color={theme.muted} size={16} />
+      </TouchableOpacity>
+      {open && (
+        <View style={[styles.dropdown, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          {scroll ? <ScrollView style={{ maxHeight: 240 }} nestedScrollEnabled>{items}</ScrollView> : items}
+        </View>
+      )}
+    </>
   );
 }
 
@@ -104,6 +128,7 @@ function OvertimeNew() {
   const [slip, setSlip] = useState<{ url: string; name: string } | null>(null);
   const [uploadingSlip, setUploadingSlip] = useState(false);
   const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [showSign, setShowSign] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -162,8 +187,11 @@ function OvertimeNew() {
     }
   }
   async function takeSlipPhoto() {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) { notify('Permission needed', 'Please allow camera access to take a photo of the slip.'); return; }
+    // On the web the browser asks for the camera itself (on a phone it opens the camera app).
+    if (Platform.OS !== 'web') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) { notify('Permission needed', 'Please allow camera access to take a photo of the slip.'); return; }
+    }
     const r = await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7 });
     if (!r.canceled && r.assets[0]) uploadSlip(r.assets[0].uri, r.assets[0].mimeType);
   }
@@ -274,171 +302,157 @@ function OvertimeNew() {
     );
   }
 
-  const input = [styles.input, { backgroundColor: theme.input, borderColor: theme.border, color: theme.text }];
+  const vehicleOptions = Array.from({ length: 20 }, (_, i) => String(i + 1));
+  const kindOptions = (['normal', 'saturday', 'sunday'] as OtKind[]).map(k => KIND_LABEL[k]);
+  const toggleDd = (key: string) => setOpenDropdown(openDropdown === key ? null : key);
+  const photoBox = { borderColor: colors.yellow };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[styles.container, { backgroundColor: theme.background }]}>
-        <View style={[styles.header, { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
-          <TouchableOpacity onPress={() => router.back()} style={{ width: 40 }}><ArrowLeft color={colors.yellow} size={24} /></TouchableOpacity>
-          <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700' }}>Overtime Form</Text>
-          <View style={{ width: 40 }} />
+      <ScrollView style={[styles.container, { backgroundColor: theme.background }]} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()}><ArrowLeft color={colors.yellow} size={24} /></TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: theme.text }]}>Overtime Form</Text>
+          <View style={{ width: 24 }} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 19 }}>
+        <View style={[styles.descCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <Text style={[styles.description, { color: theme.subtext }]}>
             For a private callout you arranged directly with the company. It is sent for approval once you submit.
           </Text>
+        </View>
 
-          <Card theme={theme} title="Job details">
-            <Field theme={theme} label="CLIENT NAME *" value={clientName} onChange={setClientName} />
-            <View style={{ marginBottom: 14 }}>
-              <Label theme={theme}>DATE *</Label>
-              <DatePickerField value={date} onChange={setDate} isDark={isDark} theme={theme} />
-            </View>
-            <Field theme={theme} label="SITE NAME *" value={siteName} onChange={setSiteName} />
-            <Field theme={theme} label="REQUESTER *" value={requester} onChange={setRequester} />
-            <Field theme={theme} label="TECHNICIAN FIRST NAME *" value={firstName} onChange={setFirstName} />
-            <Field theme={theme} label="TECHNICIAN SURNAME *" value={surname} onChange={setSurname} />
-            <Field theme={theme} label="CLOCK CARD NUMBER *" value={clockCard} onChange={setClockCard} />
-            <Field theme={theme} label="TAM JOB NUMBER *" value={tam} onChange={setTam} />
-            <Field theme={theme} label="CLIENT REFERENCE NUMBER *" value={clientRef} onChange={setClientRef} />
-            <Field theme={theme} label="TURNKEY INVOICE NUMBER *" value={invoice} onChange={setInvoice} />
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <Group theme={theme} label="CLIENT NAME *"><TextField theme={theme} value={clientName} onChange={setClientName} /></Group>
+          <Group theme={theme} label="DATE *">
+            <DatePickerField value={date} onChange={setDate} placeholder="Select date" isDark={isDark} theme={theme} />
+          </Group>
+          <Group theme={theme} label="SITE NAME *"><TextField theme={theme} value={siteName} onChange={setSiteName} /></Group>
+          <Group theme={theme} label="REQUESTER *"><TextField theme={theme} value={requester} onChange={setRequester} /></Group>
+          <Group theme={theme} label="TECHNICIAN FIRST NAME *"><TextField theme={theme} value={firstName} onChange={setFirstName} /></Group>
+          <Group theme={theme} label="TECHNICIAN SURNAME *"><TextField theme={theme} value={surname} onChange={setSurname} /></Group>
+          <Group theme={theme} label="CLOCK CARD NUMBER *"><TextField theme={theme} value={clockCard} onChange={setClockCard} /></Group>
+          <Group theme={theme} label="TAM JOB NUMBER *"><TextField theme={theme} value={tam} onChange={setTam} /></Group>
+          <Group theme={theme} label="CLIENT REFERENCE NUMBER *"><TextField theme={theme} value={clientRef} onChange={setClientRef} /></Group>
+          <Group theme={theme} label="TURNKEY INVOICE NUMBER *"><TextField theme={theme} value={invoice} onChange={setInvoice} /></Group>
 
-            <Label theme={theme}>CALLOUT? *</Label>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              {([[true, 'Yes'], [false, 'No']] as [boolean, string][]).map(([val, l]) => {
-                const on = isCallout === val;
-                return (
-                  <TouchableOpacity key={l} onPress={() => setIsCallout(val)}
-                    style={[styles.toggle, { borderColor: on ? colors.yellow : theme.border, backgroundColor: on ? `${colors.yellow}20` : theme.input }]}>
-                    <Text style={{ color: on ? colors.yellow : theme.text, fontWeight: '800', fontSize: 15 }}>{l}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </Card>
+          <Group theme={theme} label="CALLOUT? *">
+            <Dropdown
+              theme={theme} placeholder="Select an option" options={['Yes', 'No']}
+              value={isCallout === null ? null : isCallout ? 'Yes' : 'No'}
+              open={openDropdown === 'callout'} onToggle={() => toggleDd('callout')}
+              onSelect={v => { setIsCallout(v === 'Yes'); setOpenDropdown(null); }}
+            />
+          </Group>
 
-          <Card theme={theme} title="Vehicles tested">
-            <Label theme={theme}>HOW MANY VEHICLES? *</Label>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {Array.from({ length: 20 }, (_, i) => i + 1).map(n => {
-                const on = vehicleCount === n;
-                return (
-                  <TouchableOpacity key={n} onPress={() => chooseVehicleCount(n)}
-                    style={[styles.numChip, { borderColor: on ? colors.yellow : theme.border, backgroundColor: on ? colors.yellow : theme.input }]}>
-                    <Text style={{ color: on ? colors.black : theme.text, fontWeight: '800' }}>{n}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+          <Group theme={theme} label="HOW MANY VEHICLES? *">
+            <Dropdown
+              theme={theme} placeholder="Select number of vehicles" options={vehicleOptions} scroll
+              value={vehicleCount > 0 ? String(vehicleCount) : null}
+              open={openDropdown === 'vehicles'} onToggle={() => toggleDd('vehicles')}
+              onSelect={v => { chooseVehicleCount(Number(v)); setOpenDropdown(null); }}
+            />
+          </Group>
 
-            {vehicles.map((v, i) => (
-              <View key={i} style={{ marginTop: 16 }}>
-                <Label theme={theme}>{`VEHICLE ${i + 1}: TMM / VEHICLE NUMBER *`}</Label>
-                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <TextInput
-                    style={[...input, { flex: 1 }]} value={v.number}
-                    onChangeText={t => setVehicle(i, { number: t })}
-                    placeholder="e.g. TMM 123" placeholderTextColor={theme.muted} autoCapitalize="characters"
-                  />
-                  {(['pass', 'fail'] as const).map(r => {
-                    const on = v.result === r;
-                    const c = r === 'pass' ? OK : BAD;
-                    return (
-                      <TouchableOpacity key={r} onPress={() => setVehicle(i, { result: r })}
-                        style={[styles.pf, { borderColor: on ? c : theme.border, backgroundColor: on ? c : theme.input }]}>
-                        <Text style={{ color: on ? colors.white : theme.text, fontWeight: '800', fontSize: 13 }}>{r === 'pass' ? 'Pass' : 'Fail'}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+          {vehicles.map((v, i) => (
+            <Group key={i} theme={theme} label={`VEHICLE ${i + 1}: TMM / VEHICLE NUMBER *`}>
+              <TextField
+                theme={theme} value={v.number} onChange={(t: string) => setVehicle(i, { number: t })}
+                placeholder="e.g. TMM 123" autoCapitalize="characters"
+              />
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                {(['pass', 'fail'] as const).map(r => {
+                  const on = v.result === r;
+                  const c = r === 'pass' ? OK : BAD;
+                  return (
+                    <TouchableOpacity key={r} onPress={() => setVehicle(i, { result: r })}
+                      style={[styles.pf, { borderColor: on ? c : theme.border, backgroundColor: on ? `${c}20` : theme.input }]}>
+                      <Text style={{ color: on ? c : theme.text, fontWeight: '600', fontSize: 14 }}>{r === 'pass' ? 'Pass' : 'Fail'}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
-            ))}
-          </Card>
+            </Group>
+          ))}
 
-          <Card theme={theme} title="Overtime hours">
-            <Label theme={theme}>CHOOSE ONE *</Label>
-            {(['normal', 'saturday', 'sunday'] as OtKind[]).map(k => {
-              const on = kind === k;
-              const t = times[k];
-              const h = calcHours(t.start, t.end);
-              return (
-                <View key={k} style={[styles.kindBox, { borderColor: on ? colors.yellow : theme.border, backgroundColor: on ? `${colors.yellow}10` : theme.input }]}>
-                  <TouchableOpacity onPress={() => setKind(k)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }} activeOpacity={0.8}>
-                    <View style={[styles.radio, { borderColor: on ? colors.yellow : theme.muted }]}>
-                      {on && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.yellow }} />}
-                    </View>
-                    <Text style={{ color: theme.text, fontSize: 16, fontWeight: '700' }}>{KIND_LABEL[k]}</Text>
-                  </TouchableOpacity>
-                  {on && (
-                    <View style={{ marginTop: 14 }}>
-                      <Label theme={theme}>START TIME *</Label>
-                      <TimePickerField value={t.start} onChange={(v: string) => setTime(k, 'start', v)} isDark={isDark} theme={theme} />
-                      <View style={{ height: 12 }} />
-                      <Label theme={theme}>END TIME *</Label>
-                      <TimePickerField value={t.end} onChange={(v: string) => setTime(k, 'end', v)} isDark={isDark} theme={theme} />
-                      {!!t.start && !!t.end && (
-                        <Text style={{ color: h && h > 0 ? OK : BAD, fontWeight: '800', marginTop: 10 }}>
-                          {h && h > 0 ? `${fmtHours(h)} of ${KIND_LABEL[k].toLowerCase()}` : 'End time must be after start time'}
-                        </Text>
-                      )}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </Card>
+          <Group theme={theme} label="OVERTIME TYPE *">
+            <Dropdown
+              theme={theme} placeholder="Select an option" options={kindOptions}
+              value={kind ? KIND_LABEL[kind] : null}
+              open={openDropdown === 'kind'} onToggle={() => toggleDd('kind')}
+              onSelect={v => { setKind((['normal', 'saturday', 'sunday'] as OtKind[]).find(k => KIND_LABEL[k] === v) ?? null); setOpenDropdown(null); }}
+            />
+          </Group>
 
-          <Card theme={theme} title="Slip photo *">
-            <Text style={{ color: theme.subtext, fontSize: 13, marginBottom: 12 }}>A photo of the slip is compulsory. Take a photo or choose one from your gallery.</Text>
+          {kind && (
+            <>
+              <Group theme={theme} label="START TIME *">
+                <TimePickerField value={times[kind].start} onChange={(v: string) => setTime(kind, 'start', v)} isDark={isDark} theme={theme} />
+              </Group>
+              <Group theme={theme} label="END TIME *">
+                <TimePickerField value={times[kind].end} onChange={(v: string) => setTime(kind, 'end', v)} isDark={isDark} theme={theme} />
+                {!!times[kind].start && !!times[kind].end && (
+                  <Text style={{ color: hours && hours > 0 ? OK : BAD, fontWeight: '600', fontSize: 14, marginTop: 10 }}>
+                    {hours && hours > 0 ? `${fmtHours(hours)} of ${KIND_LABEL[kind].toLowerCase()}` : 'End time must be after start time'}
+                  </Text>
+                )}
+              </Group>
+            </>
+          )}
+
+          <Group theme={theme} label="SLIP PHOTO *">
+            <Text style={[styles.hint, { color: '#f59e0b' }]}>Required</Text>
             {slip ? (
-              <View>
-                <Image source={{ uri: slip.url }} style={[styles.slip, { borderColor: theme.border }]} resizeMode="contain" />
-                <TouchableOpacity onPress={() => setSlip(null)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, alignSelf: 'flex-start' }}>
-                  <X color={BAD} size={16} /><Text style={{ color: BAD, fontWeight: '700' }}>Remove and choose again</Text>
-                </TouchableOpacity>
+              <View style={[styles.attachedBox, { borderColor: OK, backgroundColor: theme.input }]}>
+                <CheckCircle color={OK} size={18} />
+                <Text style={[styles.attachedText, { color: theme.text }]} numberOfLines={1}>{slip.name}</Text>
+                <TouchableOpacity onPress={() => setSlip(null)} style={{ padding: 4 }}><X color={BAD} size={18} /></TouchableOpacity>
               </View>
             ) : uploadingSlip ? (
               <ActivityIndicator color={colors.yellow} style={{ marginVertical: 20 }} />
             ) : (
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                {Platform.OS !== 'web' && (
-                  <TouchableOpacity style={[styles.photoBtn, { backgroundColor: colors.yellow, borderColor: colors.yellow }]} onPress={takeSlipPhoto}>
-                    <Camera color={colors.black} size={20} /><Text style={{ color: colors.black, fontWeight: '800' }}>Take photo</Text>
-                  </TouchableOpacity>
-                )}
-                <TouchableOpacity style={[styles.photoBtn, { backgroundColor: theme.input, borderColor: theme.border }]} onPress={pickSlipFromGallery}>
-                  <ImageIcon color={theme.text} size={20} /><Text style={{ color: theme.text, fontWeight: '800' }}>{Platform.OS === 'web' ? 'Choose photo' : 'From gallery'}</Text>
+              <>
+                <TouchableOpacity style={[styles.attachBox, photoBox, { marginBottom: 10 }]} onPress={takeSlipPhoto}>
+                  <Camera color={colors.yellow} size={20} />
+                  <Text style={[styles.attachBoxText, { color: colors.yellow }]}>Take a photo</Text>
                 </TouchableOpacity>
-              </View>
+                <TouchableOpacity style={[styles.attachBox, photoBox]} onPress={pickSlipFromGallery}>
+                  <Paperclip color={colors.yellow} size={20} />
+                  <Text style={[styles.attachBoxText, { color: colors.yellow }]}>{Platform.OS === 'web' ? 'Choose a photo' : 'Choose from gallery'}</Text>
+                </TouchableOpacity>
+              </>
             )}
-          </Card>
+          </Group>
 
-          <Card theme={theme} title="Signature *">
+          <Group theme={theme} label="SIGNATURE *" last>
             {signatureUrl ? (
               <View>
-                <Image source={{ uri: signatureUrl }} style={[styles.sig, { borderColor: theme.border }]} resizeMode="contain" />
-                <TouchableOpacity onPress={() => setShowSign(true)} style={{ marginTop: 10 }}>
-                  <Text style={{ color: colors.yellow, fontWeight: '700' }}>Sign again</Text>
+                <View style={[styles.signedBox, { borderColor: OK }]}>
+                  <Text style={styles.signedText}>✓ Signature captured</Text>
+                </View>
+                <TouchableOpacity style={[styles.clearBtn, { borderColor: theme.border }]} onPress={() => setSignatureUrl(null)}>
+                  <Text style={{ color: theme.subtext, fontSize: 14 }}>Clear & redo</Text>
                 </TouchableOpacity>
               </View>
             ) : (
-              <TouchableOpacity style={[styles.photoBtn, { backgroundColor: theme.input, borderColor: theme.border, flex: 0, paddingHorizontal: 20 }]} onPress={() => setShowSign(true)}>
-                <PenLine color={theme.text} size={20} /><Text style={{ color: theme.text, fontWeight: '800' }}>Tap to sign</Text>
+              <TouchableOpacity style={[styles.signBox, { borderColor: colors.yellow }]} onPress={() => setShowSign(true)}>
+                <Text style={[styles.signBoxText, { color: colors.yellow }]}>Tap to sign</Text>
               </TouchableOpacity>
             )}
-          </Card>
+          </Group>
+        </View>
 
-          <TouchableOpacity style={[styles.primary, submitting && { opacity: 0.6 }]} onPress={submit} disabled={submitting || uploadingSlip}>
-            {submitting ? <ActivityIndicator color={colors.black} /> : (
-              <><CheckCircle color={colors.black} size={20} /><Text style={{ color: colors.black, fontWeight: '800', fontSize: 16 }}>Submit for approval</Text></>
-            )}
-          </TouchableOpacity>
-        </ScrollView>
+        <TouchableOpacity style={[styles.submitBtn, submitting && { opacity: 0.6 }]} onPress={submit} disabled={submitting || uploadingSlip}>
+          {submitting ? <ActivityIndicator color={colors.black} /> : <Text style={styles.submitBtnText}>Submit for approval</Text>}
+        </TouchableOpacity>
+      </ScrollView>
 
-        <SignatureModal visible={showSign} onCancel={() => setShowSign(false)} onSigned={onSigned} theme={theme as any} />
-      </View>
+      <SignatureModal
+        visible={showSign}
+        onCancel={() => setShowSign(false)}
+        onSigned={onSigned}
+        theme={{ background: theme.background, text: theme.text, subtext: theme.subtext, border: theme.border }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -454,19 +468,32 @@ export default function Page() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1 },
-  body: { padding: 16, gap: 14, paddingBottom: 60, width: '100%', maxWidth: 700, alignSelf: 'center' },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16 },
-  cardTitle: { fontSize: 17, fontWeight: '800', marginBottom: 14 },
-  label: { fontSize: 12, fontWeight: '700', marginBottom: 6, letterSpacing: 0.4 },
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 48 },
-  toggle: { flex: 1, borderWidth: 1, borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
-  numChip: { width: 46, height: 42, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  pf: { width: 62, height: 48, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  kindBox: { borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 10 },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  photoBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 12, height: 52 },
-  slip: { width: '100%', height: 220, borderRadius: 10, borderWidth: 1, backgroundColor: '#fff' },
-  sig: { width: 220, height: 90, borderRadius: 8, borderWidth: 1, backgroundColor: '#fff' },
+  content: { paddingBottom: 48, width: '100%', maxWidth: 700, alignSelf: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 60, paddingBottom: 20 },
+  headerTitle: { fontSize: 18, fontWeight: '700', flex: 1, textAlign: 'center' },
+  descCard: { margin: 16, marginBottom: 0, padding: 16, borderRadius: 14, borderWidth: 1 },
+  description: { fontSize: 14, lineHeight: 20 },
+  card: { margin: 16, borderRadius: 20, padding: 20, borderWidth: 1 },
+  fieldGroup: { paddingVertical: 16 },
+  fieldLabel: { fontSize: 12, fontWeight: '600', letterSpacing: 0.8, marginBottom: 10 },
+  hint: { fontSize: 12, marginBottom: 8 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  pickerBtn: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, height: 52, gap: 10 },
+  pickerBtnText: { flex: 1, fontSize: 15 },
+  dropdown: { borderWidth: 1, borderRadius: 12, marginTop: 4, overflow: 'hidden' },
+  dropdownItem: { padding: 14, borderBottomWidth: 1 },
+  dropdownItemText: { fontSize: 15 },
+  pf: { flex: 1, height: 48, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  attachBox: { height: 90, borderWidth: 2, borderRadius: 12, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  attachBoxText: { fontSize: 14, fontWeight: '600' },
+  attachedBox: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 56, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14 },
+  attachedText: { flex: 1, fontSize: 14, fontWeight: '600' },
+  signBox: { height: 100, borderWidth: 2, borderRadius: 12, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
+  signBoxText: { fontSize: 16, fontWeight: '600' },
+  signedBox: { height: 60, borderWidth: 2, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  signedText: { fontSize: 15, fontWeight: '600', color: '#10b981' },
+  clearBtn: { borderWidth: 1, borderRadius: 10, padding: 10, alignItems: 'center', marginTop: 8 },
+  submitBtn: { backgroundColor: colors.yellow, borderRadius: 14, height: 56, alignItems: 'center', justifyContent: 'center', margin: 16 },
+  submitBtnText: { color: colors.black, fontSize: 16, fontWeight: '700' },
   primary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.yellow, borderRadius: 14, height: 54 },
 });
