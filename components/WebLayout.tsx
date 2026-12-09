@@ -134,8 +134,8 @@ export default function WebLayout({ children }: Props) {
         <View style={[styles.sidebar, { backgroundColor: theme.sidebar, borderRightColor: theme.border }]}>
 
           {/* Logo */}
-          {/* Always navy with yellow lettering (same in light and dark mode) */}
-          <View style={[styles.logoRow, { borderBottomColor: theme.border }]}>
+          {/* Same logo + yellow lettering in both modes; the background follows the theme */}
+          <View style={[styles.logoRow, { backgroundColor: theme.sidebar, borderBottomColor: theme.border }]}>
             <Image
               source={require('../assets/images/turnkey-logo.png')}
               style={styles.logoImage}
@@ -237,7 +237,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     gap: 14,
     borderBottomWidth: 1,
-    backgroundColor: colors.gray[900],
   },
   logoImage: { width: 44, height: 44 },
   logoName: {
