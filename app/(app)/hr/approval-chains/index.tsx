@@ -108,17 +108,14 @@ export default function ApprovalChains() {
           approver:approver_id(full_name, role),
           site:site_id(name)
         `)
+        .is('template_id', null)   // default chains only; per-form chains live on the employee profile
         .order('approval_order'),
       supabase
         .from('profiles')
         .select('*, sites(name)')
         .in('role', ['technician', 'admin'])
         .order('full_name'),
-      supabase
-        .from('profiles')
-        .select('*, sites(name)')
-        .in('role', ['admin', 'hr', 'superuser'])
-        .order('full_name'),
+      supabase.rpc('get_eligible_approvers'),
       supabase
         .from('sites')
         .select('*')
@@ -126,7 +123,7 @@ export default function ApprovalChains() {
     ]);
 
     if (employeeData) setEmployees(employeeData);
-    if (adminData) setAdmins(adminData);
+    if (adminData) setAdmins((adminData as any[]).map(a => ({ ...a, sites: null, avatar_url: null })));
     if (siteData) setSites(siteData);
 
     // Group chains by employee
@@ -194,11 +191,18 @@ export default function ApprovalChains() {
 
     setSaving(true);
 
-    // Delete existing chains for this employee
-    await supabase
+    // Replace this employee's DEFAULT chain only. Chains HR set up for a specific
+    // form (on the employee's profile) are left alone.
+    const { error: delErr } = await supabase
       .from('approval_chains')
       .delete()
-      .eq('employee_id', selectedEmployee.id);
+      .eq('employee_id', selectedEmployee.id)
+      .is('template_id', null);
+    if (delErr) {
+      setSaving(false);
+      notify('Error', delErr.message);
+      return;
+    }
 
     const { data: userData } = await supabase.auth.getUser();
 
@@ -207,6 +211,7 @@ export default function ApprovalChains() {
       employee_id: selectedEmployee.id,
       approver_id: approver!.id,
       site_id: selectedSite?.id ?? null,
+      template_id: null,
       approval_order: index + 1,
       created_by: userData.user?.id,
     }));
@@ -233,7 +238,8 @@ export default function ApprovalChains() {
         const { error } = await supabase
           .from('approval_chains')
           .delete()
-          .eq('employee_id', employeeId);
+          .eq('employee_id', employeeId)
+          .is('template_id', null);
 
         if (error) {
           notify('Error', error.message);
@@ -266,6 +272,12 @@ export default function ApprovalChains() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
+        <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border, paddingVertical: 14, alignItems: 'flex-start' }]}>
+          <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 19 }}>
+            This is each person's default chain. It is used for every form that does not have its own chain
+            (set per form on the employee's profile), including the Overtime Form.
+          </Text>
+        </View>
         {chains.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <GitBranch color={theme.muted} size={40} />
@@ -289,7 +301,7 @@ export default function ApprovalChains() {
                   </Text>
                   {chain.site && (
                     <Text style={[styles.siteName, { color: theme.subtext }]}>
-                      ðŸ“ {chain.site.name}
+                      📍 {chain.site.name}
                     </Text>
                   )}
                 </View>

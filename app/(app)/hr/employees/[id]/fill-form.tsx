@@ -7,6 +7,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, ChevronDown, Paperclip, X, CheckCircle } from 'lucide-react-native';
 import { supabase } from '../../../../../lib/supabase';
+import { startApprovalChain } from '../../../../../lib/approvals';
 import { notify } from '../../../../../lib/notify';
 import SignatureModal from '../../../../../components/SignatureModal';
 import { uploadSignatureDataUrl } from '../../../../../lib/signatureImage';
@@ -191,29 +192,20 @@ export default function FillFormForEmployee() {
       return;
     }
 
+    let chainWarning = '';
     if (template?.requires_approval) {
-      const { data: chain } = await supabase
-        .from('approval_chains')
-        .select('*')
-        .eq('employee_id', employeeId)
-        .eq('template_id', templateId)
-        .order('approval_order');
-
-      if (chain && chain.length > 0) {
-        const approvalRows = chain.map((c: any) => ({
-          submission_id: submission.id,
-          approver_id: c.approver_id,
-          approval_order: c.approval_order,
-          status: 'pending',
-        }));
-        await supabase.from('form_approvals').insert(approvalRows);
+      const res = await startApprovalChain(submission.id, String(employeeId), String(templateId));
+      if (res.error) {
+        chainWarning = 'The form was saved, but the approval could not be started. Please try again or check the approval chain.';
+      } else if (res.steps === 0) {
+        chainWarning = `The form was saved, but ${employee?.full_name ?? 'this employee'} has no approval chain set up yet, so nobody can approve it. Set one up under HR > Approval Chains.`;
       }
     }
 
     setSubmitting(false);
     notify(
       'Submitted',
-      `Form submitted on behalf of ${employee?.full_name}.`,
+      chainWarning || `Form submitted on behalf of ${employee?.full_name}.`,
       () => router.back()
     );
   }

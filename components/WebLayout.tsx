@@ -134,15 +134,14 @@ export default function WebLayout({ children }: Props) {
         <View style={[styles.sidebar, { backgroundColor: theme.sidebar, borderRightColor: theme.border }]}>
 
           {/* Logo */}
+          {/* Always navy with yellow lettering (same in light and dark mode) */}
           <View style={[styles.logoRow, { borderBottomColor: theme.border }]}>
             <Image
               source={require('../assets/images/turnkey-logo.png')}
               style={styles.logoImage}
               resizeMode="contain"
             />
-            <Text style={[styles.logoName, { color: isDark ? colors.yellow : '#1e293b' }]}>
-              TURNKEY
-            </Text>
+            <Text style={styles.logoName} numberOfLines={1}>TURNKEY</Text>
           </View>
 
           {/* User info */}
@@ -234,12 +233,20 @@ const styles = StyleSheet.create({
   logoRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 20,
-    gap: 10,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
+    gap: 14,
     borderBottomWidth: 1,
+    backgroundColor: colors.gray[900],
   },
-  logoImage: { width: 40, height: 40 },
-  logoName: { fontSize: 16, fontWeight: '600', letterSpacing: 2 },
+  logoImage: { width: 44, height: 44 },
+  logoName: {
+    color: colors.yellow,
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: 4,
+    flexShrink: 1,
+  },
   userRow: {
     flexDirection: 'row',
     alignItems: 'center',

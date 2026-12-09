@@ -14,6 +14,7 @@ import DatePickerField from '../../../../components/DatepickerField';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { cleanAmountInput } from '../../../../lib/money';
+import { startApprovalChain } from '../../../../lib/approvals';
 import * as FileSystem from 'expo-file-system/legacy';
 
 const colors = {
@@ -264,6 +265,7 @@ export default function SubmitForm() {
       .insert({
         template_id: id,
         employee_id: userData.user?.id,
+        submitted_by: userData.user?.id,
         form_data: Object.fromEntries(
           Object.entries(formData).map(([k, v]) => {
             const f = fields.find(x => x.id === k);
@@ -281,33 +283,12 @@ export default function SubmitForm() {
       return;
     }
 
-    // Create approval steps if needed
+    // Create approval steps if needed (the employee's chain for this form, else their default chain)
     if (template?.requires_approval) {
-     const { data: chain } = await supabase
-  .from('approval_chains')
-  .select('*')
-  .eq('employee_id', userData.user?.id)
-  .eq('template_id', id)  // id = the current form's template id from useLocalSearchParams
-  .order('approval_order');
-
-      if (chain && chain.length > 0) {
-        const approvalRows = chain.map((c: any) => ({
-          submission_id: submission.id,
-          approver_id: c.approver_id,
-          approval_order: c.approval_order,
-          status: 'pending',
-        }));
-        const { error: approvalError } = await supabase
-          .from('form_approvals')
-          .insert(approvalRows);
-
-        if (approvalError) {
-          notify(
-            'Warning',
-            'Your form was submitted, but the approval workflow could not be started. Please contact HR.'
-          );
-        }
-      } else {
+      const res = await startApprovalChain(submission.id, String(userData.user?.id), String(id));
+      if (res.error) {
+        notify('Warning', 'Your form was submitted, but the approval workflow could not be started. Please contact HR.');
+      } else if (res.steps === 0) {
         notify(
           'No approver assigned',
           'This form requires approval but no approval chain has been set up for you yet. Your submission was saved — please contact HR so it can be reviewed.'

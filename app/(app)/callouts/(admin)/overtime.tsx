@@ -11,6 +11,7 @@ import { supabase } from '../../../../lib/supabase';
 import { formatTime } from '../../../../lib/formatTime';
 import { notify } from '../../../../lib/notify';
 import { saveTextFile, csvRow } from '../../../../lib/exportFile';
+import { readOt } from '../../../../lib/overtimeForm';
 import {
   calcHours, fmtHours, r2, dayType, weekdayName, monthLabel, shiftMonth, currentMonthKey, DayType,
 } from '../../../../lib/callouts';
@@ -30,6 +31,9 @@ type Row = {
   approved: boolean | null; confirmed_hours: number | null;
   invoice_number: string | null; callout_slip_number: string | null; tam_job_number: string | null;
   profiles: { full_name: string } | null;
+  // 'form' = an approved Overtime Form (private callout); undefined = a normal callout
+  source?: 'callout' | 'form';
+  ot_kind?: DayType;
 };
 
 type Line = Row & { calc: number; counted: number; kind: DayType };
@@ -62,6 +66,7 @@ function Overtime() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [formsNote, setFormsNote] = useState<string | null>(null);
 
   const load = useCallback(async (key: string) => {
     const { data, error: err } = await supabase
@@ -71,14 +76,53 @@ function Overtime() {
       .gte('date', `${key}-01`)
       .lt('date', `${shiftMonth(key, 1)}-01`)
       .order('date', { ascending: true });
+    // Approved Overtime Forms (private callouts) for the same month
+    let formRows: Row[] = [];
+    {
+      const { data: subs, error: subErr } = await supabase
+        .from('form_submissions')
+        .select('id, employee_id, form_data, employee:employee_id(full_name), template:template_id!inner(category)')
+        .eq('template.category', 'overtime')
+        .eq('status', 'approved')
+        .gte('form_data->_overtime->>date', `${key}-01`)
+        .lt('form_data->_overtime->>date', `${shiftMonth(key, 1)}-01`);
+      if (subErr) {
+        setFormsNote('Approved overtime forms could not be loaded. Run supabase/overtime_form.sql in Supabase, then pull to refresh.');
+      } else {
+        setFormsNote(null);
+        formRows = ((subs as any[]) ?? []).flatMap((r): Row[] => {
+          const ot = readOt(r.form_data);
+          if (!ot || !ot.date) return [];
+          const hrs = ot.overtime?.hours ?? calcHours(ot.overtime?.start, ot.overtime?.end) ?? 0;
+          return [{
+            id: r.id,
+            title: `Overtime form${ot.client_name ? ' · ' + ot.client_name : ''}`,
+            site_name: ot.site_name || '',
+            date: ot.date,
+            time_in: ot.overtime?.start ?? null,
+            time_out: ot.overtime?.end ?? null,
+            assigned_to: r.employee_id,
+            approved: true,
+            confirmed_hours: hrs,
+            invoice_number: ot.turnkey_invoice_number || null,
+            callout_slip_number: null,
+            tam_job_number: ot.tam_job_number || null,
+            profiles: { full_name: r.employee?.full_name ?? `${ot.tech_first_name} ${ot.tech_surname}`.trim() },
+            source: 'form',
+            ot_kind: ot.overtime?.kind === 'saturday' ? 'saturday' : ot.overtime?.kind === 'sunday' ? 'sunday' : 'weekday',
+          }];
+        });
+      }
+    }
+
     if (err) {
       setError(err.message.includes('approved') || err.message.includes('confirmed_hours') || err.message.includes('callout_slip')
         ? 'Run supabase/callout_approval.sql in Supabase first, then pull to refresh.'
         : err.message);
-      setRows([]);
+      setRows(formRows);
     } else {
       setError(null);
-      setRows((data as unknown as Row[]) ?? []);
+      setRows([...(((data as unknown as Row[]) ?? [])), ...formRows]);
     }
     setLoading(false);
     setRefreshing(false);
@@ -97,7 +141,7 @@ function Overtime() {
       const t = by.get(id)!;
       const calc = calcHours(r.time_in, r.time_out) ?? 0;
       const counted = r.approved ? (r.confirmed_hours ?? calc) : 0;
-      const kind = dayType(r.date);
+      const kind = r.source === 'form' && r.ot_kind ? r.ot_kind : dayType(r.date);
       t.lines.push({ ...r, calc, counted, kind });
       if (r.approved) {
         t.approvedCount++;
@@ -141,7 +185,7 @@ function Overtime() {
     for (const t of techs) for (const l of t.lines) {
       lines.push(csvRow([t.name, l.date, weekdayName(l.date), DAY_LABEL[l.kind], l.site_name, l.title, formatTime(l.time_in), formatTime(l.time_out),
         l.calc.toFixed(2), l.approved ? (l.confirmed_hours ?? l.calc).toFixed(2) : '', l.counted.toFixed(2),
-        l.invoice_number ?? '', l.callout_slip_number ?? '', l.tam_job_number ?? '', l.approved ? 'Approved' : 'Awaiting approval']));
+        l.invoice_number ?? '', l.callout_slip_number ?? '', l.tam_job_number ?? '', l.approved ? (l.source === 'form' ? 'Approved (overtime form)' : 'Approved') : 'Awaiting approval']));
     }
     await saveTextFile(`callout-overtime-${slug}-detail.csv`, lines.join('\r\n'));
   }
@@ -185,6 +229,12 @@ function Overtime() {
           <ActivityIndicator color={colors.yellow} size="large" style={{ marginTop: 40 }} />
         ) : (
           <>
+            {!!formsNote && (
+              <View style={[styles.box, { backgroundColor: theme.card, borderColor: '#f59e0b' }]}>
+                <Text style={{ color: '#f59e0b', fontWeight: '700' }}>{formsNote}</Text>
+              </View>
+            )}
+
             {/* Summary */}
             <View style={styles.statsRow}>
               <View style={[styles.stat, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -264,7 +314,7 @@ function Overtime() {
                       {t.lines.map(l => (
                         <TouchableOpacity
                           key={l.id}
-                          onPress={() => router.push(`/(app)/callouts/(admin)/callout/${l.id}` as any)}
+                          onPress={() => router.push((l.source === 'form' ? '/(app)/callouts/(admin)/overtime-forms' : `/(app)/callouts/(admin)/callout/${l.id}`) as any)}
                           style={[styles.line, { borderBottomColor: theme.border }]}
                           activeOpacity={0.7}
                         >
@@ -275,7 +325,9 @@ function Overtime() {
                               {weekdayName(l.date)} {l.date}  ·  {formatTime(l.time_in)} → {formatTime(l.time_out)}
                             </Text>
                             <Text style={{ color: theme.subtext, fontSize: 12 }}>
-                              Inv: {l.invoice_number || '—'}   ·   Slip: {l.callout_slip_number || '—'}
+                              {l.source === 'form'
+                                ? `Inv: ${l.invoice_number || '—'}   ·   TAM: ${l.tam_job_number || '—'}   ·   Overtime form`
+                                : `Inv: ${l.invoice_number || '—'}   ·   Slip: ${l.callout_slip_number || '—'}`}
                             </Text>
                           </View>
                           <View style={{ alignItems: 'flex-end' }}>
@@ -298,7 +350,7 @@ function Overtime() {
             })}
 
             <Text style={{ color: theme.subtext, fontSize: 12, margin: 16, lineHeight: 18 }}>
-              Only approved callouts count, using the hours confirmed at approval. A callout belongs to the month and weekday it started on, even if it ran past midnight. Pay rates and public holidays are not applied.
+              Only approved callouts count, using the hours confirmed at approval. Overtime forms count once the last approver has approved them, using the overtime type and times on the form. A callout belongs to the month and weekday it started on, even if it ran past midnight. Pay rates and public holidays are not applied.
             </Text>
           </>
         )}

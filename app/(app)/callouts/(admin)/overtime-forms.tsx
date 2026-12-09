@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
-import { Search, X, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { Search, X, ChevronDown, ChevronUp, Plus } from 'lucide-react-native';
 import OvertimeFormDetails from '../../../../components/OvertimeFormDetails';
 import { supabase } from '../../../../lib/supabase';
 import { useAccess } from '../../../../context/AccessContext';
@@ -113,8 +113,17 @@ export default function OvertimeForms() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={colors.yellow} />}
     >
       <Text style={{ color: theme.subtext, fontSize: 13, lineHeight: 19 }}>
-        Overtime forms for private callouts, sent by technicians. They are approved through the normal approval chain.
+        Overtime forms for private callouts, sent by technicians. They are approved through the normal approval chain, and once approved the hours count in the Overtime tab.
       </Text>
+
+      <TouchableOpacity
+        style={styles.fillBtn}
+        activeOpacity={0.85}
+        onPress={() => router.push('/(app)/callouts/(admin)/fill-overtime' as any)}
+      >
+        <Plus color={colors.black} size={18} />
+        <Text style={{ color: colors.black, fontWeight: '800', fontSize: 15 }}>Fill in a form for a technician</Text>
+      </TouchableOpacity>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {([['waiting', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined'], ['all', 'All']] as [Filter, string][]).map(([k, l]) => (
@@ -194,5 +203,6 @@ const styles = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, height: 44 },
   card: { borderWidth: 1, borderLeftWidth: 5, borderRadius: 16, overflow: 'hidden' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14 },
+  fillBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.yellow, borderRadius: 12, height: 48 },
   reviewBtn: { marginTop: 16, backgroundColor: colors.yellow, borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center' },
 });
