@@ -398,7 +398,11 @@ function expandDateRange(from: string, to: string): string[] {
 
       if (Platform.OS === 'web') {
         // On web, build a real PDF and download it directly (no print dialog).
-        await downloadHtmlAsPdf(html, `Leave_Report_${year}-${String(month + 1).padStart(2, '0')}.pdf`);
+        await downloadHtmlAsPdf(html, `Leave_Report_${year}-${String(month + 1).padStart(2, '0')}.pdf`, {
+          title: `Leave Report - ${monthLabel}`,
+          subtitle: `${rows.length} leave record${rows.length === 1 ? '' : 's'}`,
+          logoUrl: Asset.fromModule(require('../../../assets/images/turnkey-logo.png')).uri,
+        });
         setGeneratingPdf(false);
         return;
       }

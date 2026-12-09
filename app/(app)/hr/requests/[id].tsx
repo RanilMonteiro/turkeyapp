@@ -491,7 +491,7 @@ function cancelSubmission() {
         : '';
 
       return `
-        <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:10px;">
+        <div class="no-break" style="border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:10px;break-inside:avoid;page-break-inside:avoid;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <div style="font-weight:700;">Step ${a.approval_order} — ${escapeHtml(a.approver?.full_name ?? 'Unknown')}</div>
             <div style="background:${aColor}20;color:${aColor};padding:4px 10px;border-radius:20px;font-size:12px;font-weight:700;text-transform:capitalize;">${escapeHtml(a.status)}</div>
@@ -512,6 +512,8 @@ function cancelSubmission() {
             h1 { font-size: 22px; margin-bottom: 4px; }
             h2 { font-size: 16px; margin: 28px 0 12px; border-bottom: 2px solid #fbbf24; padding-bottom: 6px; }
             table { width: 100%; border-collapse: collapse; }
+            tr, .no-break { break-inside: avoid; page-break-inside: avoid; }
+            h1, h2 { break-after: avoid; page-break-after: avoid; }
             .meta { color: #64748b; font-size: 13px; margin-bottom: 2px; }
             .status-badge {
               display: inline-block; padding: 6px 14px; border-radius: 20px;
@@ -537,7 +539,7 @@ function cancelSubmission() {
                 <div class="sb-date">${formatDateTime(submission.submitted_at)}</div>
               </div>
             </div>
-            <div class="logo-section">${logoUri?`<img src="${logoUri}" class="logo" />`:``}<div class="status-badge">${escapeHtml(submission.status.replace('_',' '))}</div></div>
+            <div class="logo-section">${logoUri?`<img src="${logoUri}" class="logo pdf-hide-web" />`:``}<div class="status-badge">${escapeHtml(submission.status.replace('_',' '))}</div></div>
           </div>
 
           <h2>Form Responses</h2>
@@ -545,7 +547,7 @@ function cancelSubmission() {
 
           ${approvals.length > 0 ? `<h2>Approval Chain</h2>${approvalBlocks}` : ''}
 
-          <div style="margin-top:32px;font-size:11px;color:#94a3b8;">
+          <div class="pdf-hide-web" style="margin-top:32px;font-size:11px;color:#94a3b8;">
             Generated ${formatDateTime(new Date().toISOString())} — Turnkey App
           </div>
         </body>
@@ -565,7 +567,11 @@ function cancelSubmission() {
         // Build a real PDF and download it directly (no print dialog).
         const safeForm = (submission.template?.name ?? 'Form').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
         const safeName = (submission.employee?.full_name ?? 'Employee').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
-        await downloadHtmlAsPdf(html, `${safeForm}_${safeName}.pdf`);
+        await downloadHtmlAsPdf(html, `${safeForm}_${safeName}.pdf`, {
+          title: submission.template?.name ?? 'Form Submission',
+          subtitle: `Submitted by ${submission.employee?.full_name ?? 'Unknown'} - ${formatDateTime(submission.submitted_at)}`,
+          logoUrl: asset.localUri ?? asset.uri,
+        });
       } else {
         // On native, generate an actual PDF file, then hand it off
         // via the share sheet so the user can save or send it.
