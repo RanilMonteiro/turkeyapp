@@ -444,6 +444,21 @@ function cancelSubmission() {
     });
   }
 
+  // Every attached file on this submission, each one only once.
+  function attachmentsForPdf(): { url: string; name?: string; label?: string }[] {
+    if (!submission) return [];
+    const seen = new Set<string>();
+    const out: { url: string; name?: string; label?: string }[] = [];
+    for (const field of fields) {
+      const v = submission.form_data?.[field.id];
+      if (field.field_type === 'attachment' && v?.url && !seen.has(v.url)) {
+        seen.add(v.url);
+        out.push({ url: v.url, name: v.name, label: field.label });
+      }
+    }
+    return out;
+  }
+
   function buildSubmissionHtml(logoUri?: string): string {
     if (!submission) return '<html><body>No data</body></html>';
 
@@ -459,7 +474,7 @@ function cancelSubmission() {
         cell = value ? `<b>${escapeHtml(formatRand(value))}</b>` : '<span style="color:#94a3b8;">Not answered</span>';
       } else if (field.field_type === 'attachment') {
         cell = value?.url
-          ? `<a href="${escapeHtml(value.url)}">📎 ${escapeHtml(value.name ?? 'Attachment')}</a>`
+          ? `<span class="pdf-hide-web"><a href="${escapeHtml(value.url)}">📎 ${escapeHtml(value.name ?? 'Attachment')}</a></span><span class="pdf-web-only">📎 ${escapeHtml(value.name ?? 'Attachment')} <span style="color:#64748b;">(attached at the end of this document)</span></span>`
           : '<span style="color:#94a3b8;">No attachment provided</span>';
       } else if (field.field_type === 'file' && value) {
         cell = '📎 File attached';
@@ -503,6 +518,15 @@ function cancelSubmission() {
         </div>`;
     }).join('');
 
+    const nativeAttachmentPages = attachmentsForPdf()
+      .filter(a => /\.(png|jpe?g|gif|webp)(\?|$)/i.test(a.url))
+      .map(a => `
+        <div class="pdf-hide-web" style="page-break-before:always;">
+          <h2>Attachment${a.label ? ' — ' + escapeHtml(a.label) : ''}</h2>
+          <div style="color:#64748b;font-size:12px;margin-bottom:10px;">${escapeHtml(a.name ?? '')}</div>
+          <img src="${escapeHtml(a.url)}" style="max-width:100%;max-height:900px;border:1px solid #e2e8f0;border-radius:6px;" />
+        </div>`).join('');
+
     return `
       <html>
         <head>
@@ -513,6 +537,7 @@ function cancelSubmission() {
             h2 { font-size: 16px; margin: 28px 0 12px; border-bottom: 2px solid #fbbf24; padding-bottom: 6px; }
             table { width: 100%; border-collapse: collapse; }
             tr, .no-break { break-inside: avoid; page-break-inside: avoid; }
+            .pdf-web-only { display: none; }
             h1, h2 { break-after: avoid; page-break-after: avoid; }
             .meta { color: #64748b; font-size: 13px; margin-bottom: 2px; }
             .status-badge {
@@ -550,6 +575,7 @@ function cancelSubmission() {
           <div class="pdf-hide-web" style="margin-top:32px;font-size:11px;color:#94a3b8;">
             Generated ${formatDateTime(new Date().toISOString())} — Turnkey App
           </div>
+          ${nativeAttachmentPages}
         </body>
       </html>`;
   }
@@ -567,11 +593,18 @@ function cancelSubmission() {
         // Build a real PDF and download it directly (no print dialog).
         const safeForm = (submission.template?.name ?? 'Form').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
         const safeName = (submission.employee?.full_name ?? 'Employee').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
-        await downloadHtmlAsPdf(html, `${safeForm}_${safeName}.pdf`, {
+        const result = await downloadHtmlAsPdf(html, `${safeForm}_${safeName}.pdf`, {
+          attachments: attachmentsForPdf(),
           title: submission.template?.name ?? 'Form Submission',
           subtitle: `Submitted by ${submission.employee?.full_name ?? 'Unknown'} - ${formatDateTime(submission.submitted_at)}`,
           logoUrl: asset.localUri ?? asset.uri,
         });
+        if (result.skipped.length > 0) {
+          notify(
+            'Attachment not included',
+            `The PDF was downloaded, but these files could not be added to it: ${result.skipped.join(', ')}. You can still open them from the request page.`
+          );
+        }
       } else {
         // On native, generate an actual PDF file, then hand it off
         // via the share sheet so the user can save or send it.

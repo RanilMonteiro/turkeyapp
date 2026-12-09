@@ -14,6 +14,7 @@
 
 const JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 const HTML2CANVAS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+const PDFLIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
 
 export type PdfOptions = {
   /** Shown top-right of the header on every page, e.g. the form name. */
@@ -24,7 +25,26 @@ export type PdfOptions = {
   logoUrl?: string;
   /** Footer text on the left. Defaults to "Generated <date> - Turnkey App". */
   footerText?: string;
+  /**
+   * Files (images or PDFs) to include once, after the form pages, with the same
+   * header/footer. The same URL listed twice is only included once.
+   */
+  attachments?: PdfAttachment[];
 };
+
+export type PdfAttachment = { url: string; name?: string; label?: string };
+
+export type PdfResult = {
+  /** Names of attachments that could not be included (network, unsupported type...). */
+  skipped: string[];
+};
+
+// One page worth of attachment, ready to be placed after the form pages.
+type AttachmentPage =
+  | { kind: 'image'; data: string; w: number; h: number; title: string; sub: string }
+  | { kind: 'pdf'; pdfIndex: number; pageIndex: number; title: string; sub: string };
+
+type LoadedPdf = { bytes: ArrayBuffer; pageCount: number };
 
 // ---- Page geometry (A4 portrait, points) ----------------------------------
 const PAGE_W = 595.28;
@@ -177,6 +197,125 @@ function paginate(units: Unit[], totalH: number, pageH: number): Array<[number, 
   return pages;
 }
 
+// ---- Attachments -------------------------------------------------------------
+
+const ATTACH_LABEL_H = 34; // room for the "Attachment - ..." caption above the file
+const MAX_IMG_PX = 2200;   // downscale huge phone photos so the PDF stays small
+
+async function fetchBlob(url: string): Promise<Blob> {
+  const res = await fetch(url, { mode: 'cors' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.blob();
+}
+
+async function isPdfBlob(blob: Blob): Promise<boolean> {
+  const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+  return String.fromCharCode(...head) === '%PDF-';
+}
+
+async function blobToJpeg(blob: Blob): Promise<{ data: string; w: number; h: number }> {
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('unsupported image'));
+      img.src = objUrl;
+    });
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    if (!nw || !nh) throw new Error('empty image');
+    const scale = Math.min(1, MAX_IMG_PX / Math.max(nw, nh));
+    const w = Math.max(1, Math.round(nw * scale));
+    const h = Math.max(1, Math.round(nh * scale));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';           // transparent PNGs would turn black as JPEG
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return { data: c.toDataURL('image/jpeg', 0.9), w, h };
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+// Download every attachment once and work out the pages it will take.
+async function prepareAttachments(
+  list: PdfAttachment[] | undefined,
+  pdfLib: () => Promise<any>
+): Promise<{ pages: AttachmentPage[]; pdfs: LoadedPdf[]; skipped: string[] }> {
+  const pages: AttachmentPage[] = [];
+  const pdfs: LoadedPdf[] = [];
+  const skipped: string[] = [];
+
+  // "once": drop repeats of the same file
+  const seen = new Set<string>();
+  const unique = (list ?? []).filter((a) => {
+    if (!a?.url || seen.has(a.url)) return false;
+    seen.add(a.url);
+    return true;
+  });
+
+  for (const att of unique) {
+    const name = att.name || att.url.split('/').pop()?.split('?')[0] || 'Attachment';
+    const title = `Attachment${att.label ? ' - ' + att.label : ''}`;
+    try {
+      const blob = await fetchBlob(att.url);
+      if (await isPdfBlob(blob)) {
+        const bytes = await blob.arrayBuffer();
+        const lib = await pdfLib();
+        const doc = await lib.PDFDocument.load(bytes.slice(0), { ignoreEncryption: true });
+        const count = doc.getPageCount();
+        if (count < 1) throw new Error('empty pdf');
+        const pdfIndex = pdfs.push({ bytes, pageCount: count }) - 1;
+        for (let i = 0; i < count; i++) {
+          pages.push({
+            kind: 'pdf', pdfIndex, pageIndex: i, title,
+            sub: count > 1 ? `${name} (page ${i + 1} of ${count})` : name,
+          });
+        }
+      } else {
+        const img = await blobToJpeg(blob);
+        pages.push({ kind: 'image', ...img, title, sub: name });
+      }
+    } catch {
+      skipped.push(name);
+    }
+  }
+  return { pages, pdfs, skipped };
+}
+
+function drawAttachmentCaption(pdf: any, title: string, sub: string) {
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(11);
+  pdf.setTextColor(...NAVY);
+  pdf.text(fitText(pdf, title, CONTENT_W), MARGIN_X, CONTENT_TOP + 12);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.setTextColor(...GREY);
+  pdf.text(fitText(pdf, sub, CONTENT_W), MARGIN_X, CONTENT_TOP + 25);
+}
+
+// Fit (w x h) inside the area under the caption, centred horizontally.
+function attachmentBox(w: number, h: number, maxScale: number) {
+  const boxW = CONTENT_W;
+  const boxH = CONTENT_H - ATTACH_LABEL_H;
+  const scale = Math.min(boxW / w, boxH / h, maxScale);
+  const dw = w * scale, dh = h * scale;
+  return { x: MARGIN_X + (boxW - dw) / 2, y: CONTENT_TOP + ATTACH_LABEL_H, w: dw, h: dh };
+}
+
+function triggerDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 function drawHeaderFooter(
   pdf: any,
   pageNo: number,
@@ -233,9 +372,13 @@ export async function downloadHtmlAsPdf(
   html: string,
   fileName: string,
   opts: PdfOptions = {}
-): Promise<void> {
+): Promise<PdfResult> {
   const html2canvas = await loadScript(HTML2CANVAS_URL, 'html2canvas');
   const jsPDF = (await loadScript(JSPDF_URL, 'jspdf')).jsPDF;
+
+  // Fetch the attachments first (once each) so we know the final page count
+  // before drawing "Page X of Y".
+  const att = await prepareAttachments(opts.attachments, () => loadScript(PDFLIB_URL, 'PDFLib'));
 
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
@@ -262,6 +405,7 @@ export async function downloadHtmlAsPdf(
       html, body { margin: 0 !important; padding: 0 !important; background: #ffffff !important; }
       body { display: flow-root; width: ${RENDER_W_PX}px; box-sizing: border-box; }
       .pdf-hide-web { display: none !important; }
+      .pdf-web-only { display: inline !important; }
       h1, h2, h3, h4 { break-after: avoid; }
       tr, img, .no-break { break-inside: avoid; }
     `;
@@ -316,6 +460,7 @@ export async function downloadHtmlAsPdf(
       })} - Turnkey App`;
 
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+    const totalPages = pages.length + att.pages.length;
 
     pages.forEach(([y0, y1], idx) => {
       const sy = Math.max(0, Math.round(y0 * k));
@@ -336,10 +481,57 @@ export async function downloadHtmlAsPdf(
         slice.toDataURL('image/jpeg', 0.95), 'JPEG',
         MARGIN_X, CONTENT_TOP, CONTENT_W, (sh / k) * (CONTENT_W / measuredW)
       );
-      drawHeaderFooter(pdf, idx + 1, pages.length, opts, logoData, footerLeft);
+      drawHeaderFooter(pdf, idx + 1, totalPages, opts, logoData, footerLeft);
     });
 
-    pdf.save(fileName);
+    // Attachment pages: same header/footer, caption, then the file itself.
+    att.pages.forEach((ap, i) => {
+      pdf.addPage('a4', 'portrait');
+      drawHeaderFooter(pdf, pages.length + i + 1, totalPages, opts, logoData, footerLeft);
+      drawAttachmentCaption(pdf, ap.title, ap.sub);
+      if (ap.kind === 'image') {
+        const b = attachmentBox(ap.w, ap.h, 1e6);
+        pdf.addImage(ap.data, 'JPEG', b.x, b.y, b.w, b.h);
+        pdf.setDrawColor(...LIGHT);
+        pdf.setLineWidth(0.75);
+        pdf.rect(b.x, b.y, b.w, b.h);
+      }
+      // PDF attachments are placed onto these pages below (vector, stays sharp).
+    });
+
+    const pdfPageCount = att.pages.filter((p) => p.kind === 'pdf').length;
+    if (pdfPageCount === 0) {
+      pdf.save(fileName);
+      return { skipped: att.skipped };
+    }
+
+    const PDFLib = await loadScript(PDFLIB_URL, 'PDFLib');
+    const out = await PDFLib.PDFDocument.load(pdf.output('arraybuffer'));
+    const outPages = out.getPages();
+
+    // Embed each source PDF once, then draw its pages onto the reserved pages.
+    const embeddedByPdf: any[][] = [];
+    for (let i = 0; i < att.pdfs.length; i++) {
+      const allPages = Array.from({ length: att.pdfs[i].pageCount }, (_, n) => n);
+      embeddedByPdf[i] = await out.embedPdf(att.pdfs[i].bytes.slice(0), allPages);
+    }
+    att.pages.forEach((ap, i) => {
+      if (ap.kind !== 'pdf') return;
+      const emb = embeddedByPdf[ap.pdfIndex][ap.pageIndex];
+      const page = outPages[pages.length + i];
+      const b = attachmentBox(emb.width, emb.height, 2);
+      const yBottom = PAGE_H - (b.y + b.h); // pdf-lib's origin is bottom-left
+      page.drawPage(emb, { x: b.x, y: yBottom, width: b.w, height: b.h });
+      page.drawRectangle({
+        x: b.x, y: yBottom, width: b.w, height: b.h,
+        borderColor: PDFLib.rgb(LIGHT[0] / 255, LIGHT[1] / 255, LIGHT[2] / 255),
+        borderWidth: 0.75,
+      });
+    });
+
+    const bytes: Uint8Array = await out.save();
+    triggerDownload(new Blob([bytes], { type: 'application/pdf' }), fileName);
+    return { skipped: att.skipped };
   } finally {
     document.body.removeChild(iframe);
   }
